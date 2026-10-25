@@ -18,7 +18,7 @@ export class OgnRecorder implements OnApplicationBootstrap, OnApplicationShutdow
     private currentHour: string | null = null;
 
     constructor(private readonly configService: ConfigService) {
-        this.logDir = process.env.OGN_LOG_DIR ?? '';
+        this.logDir = process.env.OGN_LOG_DIR ?? '/recordings/ogn-logs';
         this.simulatorActive = !!this.configService.get('OGN').simulator;
     }
 

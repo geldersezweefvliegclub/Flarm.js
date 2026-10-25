@@ -19,7 +19,7 @@ export class ParsedLogger implements OnApplicationBootstrap, OnApplicationShutdo
     private currentHour: string | null = null;
 
     constructor(private readonly configService: ConfigService) {
-        this.logDir = process.env.PARSED_LOG_DIR ?? '';
+        this.logDir = process.env.PARSED_LOG_DIR ?? '/recordings/parsed-logs';
         this.simulatorActive = !!this.configService.get('OGN').simulator;
     }
 
