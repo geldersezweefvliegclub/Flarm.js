@@ -63,7 +63,7 @@ export default () => {
         },
         MQTT: {
             brokerUrl: '',
-            topic: 'helios/+',
+            topic: 'gezc/helios',
             username: '',
             password: '',
         },

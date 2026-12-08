@@ -11,6 +11,12 @@ Helios:
   password: ''
   token: ''
 
+MQTT:
+  brokerUrl: ''               # bv. 'mqtt://broker.example.com:1883'; leeg = MQTT uitgeschakeld (alleen polling, geen heartbeat)
+  topic: 'gezc/helios'        # Helios.js publiceert zijn wijzigingen op gezc/helios
+  username: ''
+  password: ''
+
 Vliegveld:
   code: 'EHTL'
   hoogte: 80

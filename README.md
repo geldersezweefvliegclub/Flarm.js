@@ -27,7 +27,7 @@ NestJS `EventEmitter2` event-bus. Zie [Events](#events) hieronder voor het overz
 | `flarm-ogn/` | Verbinding met de APRS/OGN-server, parsen van Flarm-berichten, Kalman-filtering per vliegtuig, en (optioneel) een simulator die eerder opgenomen sessies afspeelt. Zie `flarm-ogn.service.ts`. |
 | `processing/` | De kern van de applicatie: de statusmachine die per vliegtuig bepaalt of het aan het opstijgen/vliegen/landen is (`processing.ts`), en het wegschrijven van verwerkte data (`parsed-logger.ts`). |
 | `helios/` | Communicatie met de Helios-API: inloggen, de startlijst/vliegtuigenlijst periodiek ophalen en lokaal cachen (`helios-inbound-worker.ts`), en wijzigingen (starttijd, landingstijd, sleephoogte, ...) terugschrijven naar Helios (`helios-outbound-worker.ts`). `apiservice/` bevat de losse HTTP-clients per Helios-endpoint. |
-| `mqtt/` | Luistert op een MQTT-broker waarop Helios wijzigingen publiceert (push), als aanvulling op de periodieke polling in `helios/` (`mqtt.service.ts`). |
+| `mqtt/` | Luistert op een MQTT-broker waarop Helios wijzigingen publiceert (push), als aanvulling op de periodieke polling in `helios/` (`mqtt.service.ts`). Verstuurt ook de heartbeat op `gezc/heartbeat/Flarm API/<INSTANCE>` (retained, met Last Will): na het opstarten, iedere minuut (cron, op seconde 0, alle applicaties tegelijk) en bij iedere ERROR in de log (`heartbeat.service.ts`, `heartbeat.bericht.ts`, `heartbeat.transport.ts`; zie Helios handleiding 7.6). |
 | `pegasus/` | Websocket-gateway (`websocket.gateway.ts`) en de logica die bepaalt wélke updates de moeite waard zijn om naar verbonden front-end clients te sturen (`pegasus.service.ts`). |
 | `shared/` | De gedeelde event-namen (enums) en de `GliderStatus`-enum, zie [Events](#events). |
 | `types/` | Gegenereerde/handmatige TypeScript-types voor de Helios-API-datasets (starts, vliegtuigen, daginfo, ...). |
@@ -91,7 +91,7 @@ Zie `example.env` als startpunt, kopieer naar `.env`:
 | Variabele | Betekenis |
 |---|---|
 | `NODE_ENV` | Omgevingsnaam, wordt alleen gebruikt in de logging-metadata. |
-| `INSTANCE` | Naam van deze instantie/deployment, ook alleen voor logging-metadata. |
+| `INSTANCE` | Naam van deze instantie/deployment, voor de logging-metadata en de naam in de heartbeat (`Flarm API/<INSTANCE>`). |
 | `FLARM_CONFIG` | Pad naar het YAML-configuratiebestand (zie hieronder). Standaard `flarm-config.yaml` in de working directory. |
 | `OGN_LOG_DIR` | Map waarin de ruwe, binnenkomende OGN/APRS-regels worden weggeschreven (zie `ogn-recorder.ts`). Leeg = niet opnemen. |
 | `PARSED_LOG_DIR` | Map waarin de verwerkte, per-bericht statusdata wordt weggeschreven (zie `parsed-logger.ts`). Leeg = niet opnemen. |
@@ -121,7 +121,7 @@ Helios:
 
 MQTT:
   brokerUrl: ''               # bv. 'mqtt://broker.example.com'; leeg = MQTT uitgeschakeld
-  topic: 'helios/+'
+  topic: 'gezc/helios'        # Helios.js publiceert zijn wijzigingen op gezc/helios
   username: ''
   password: ''
 
@@ -217,7 +217,7 @@ recordId }`, met `voor`/`resultaat` de rij vóór/ná de wijziging.
 | `MQTT_STARTLIJST` | `oper_startlijst` (starts) |
 | `MQTT_VLIEGTUIGEN` | `ref_vliegtuigen` (vliegtuigen) |
 | `MQTT_DAGINFO` | `oper_daginfo` |
-| `MQTT_AANWEZIG` | `oper_aanwezig_vliegtuig` |
+| `MQTT_AANWEZIG` | `oper_aanwezig_vliegtuigen` |
 
 ## Dataflow (samenvatting)
 
