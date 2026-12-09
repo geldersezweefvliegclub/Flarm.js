@@ -177,11 +177,20 @@ export class ProcessingService implements  OnModuleInit, OnModuleDestroy  {
                     // bepalen of het vliegtuig op ons eigen vliegveld is opgestegen (binnen de geo-polygon)
                     fdContainer.bijOnsGestart = this.heliosInboundService.isInsidePolygon([fdContainer.flarmData.longitude, fdContainer.flarmData.latitude]);
 
-                    if (start)
+                    // Het vliegtuig stond op de grond, dus dit is een nieuwe vlucht. Is de vorige vlucht niet afgesloten
+                    // (landing gemist, de start heeft nog geen landingstijd) maar staat er een start zonder starttijd
+                    // klaar, dan hoort deze vlucht bij die start en niet bij de vorige
+                    const vertrekStart = this.heliosInboundService.getStartVoorVertrek(vliegtuig.ID);
+                    if (vertrekStart && vertrekStart.ID !== start?.ID) {
+                        this.logger.log(`Vorige vlucht ${vliegtuig.REG_CALL} start ${start?.ID} niet afgesloten, starttijd naar start ${vertrekStart.ID}`);
+                    }
+                    fdContainer.startID = vertrekStart?.ID;
+
+                    if (vertrekStart)
                     {
                         // starttijd doorgeven aan Helios via helios-outbound-worker.ts
-                        this.logger.log(`------- STARTING: ${vliegtuig.REG_CALL} ${start?.ID}`);
-                        this.eventEmitter.emit(GliderEvents.GliderStart, start?.ID);
+                        this.logger.log(`------- STARTING: ${vliegtuig.REG_CALL} ${vertrekStart.ID}`);
+                        this.eventEmitter.emit(GliderEvents.GliderStart, vertrekStart.ID);
 
                         // 30 seconden later pas de startmethode (lier/sleep/zelfstart) bepalen: dan is er
                         // genoeg klim-/snelheidsdata verzameld om betrouwbaar te kunnen onderscheiden

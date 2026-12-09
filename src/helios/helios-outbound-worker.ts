@@ -27,10 +27,16 @@ export class HeliosOutboundWorker implements OnModuleInit {
     {
         // huidige stand van de start ophalen uit Helios (kan al een starttijd bevatten)
         this.startsService.getStart(startID).then((start: HeliosStart) => {
-            if((start.STARTTIJD !== undefined) && (start.LANDINGSTIJD !== null))
+            // != null: zowel null (veld leeg in Helios) als undefined (veld ontbreekt) tellen als "niet ingevuld"
+            if (start.STARTTIJD != null)
             {
-                // er staat al een starttijd in Helios -> niets doen, alleen loggen
-                this.logger.warn('Starttijd al aanwezig in Helios');
+                // er staat al een starttijd in Helios (bv. door de toren ingevoerd) -> niet overschrijven, alleen loggen
+                this.logger.warn(`Starttijd al aanwezig in Helios: start ${startID} ${start.STARTTIJD}`);
+            }
+            else if (start.LANDINGSTIJD != null)
+            {
+                // start is al geland (zonder starttijd) -> geen starttijd meer achteraf invullen
+                this.logger.warn(`Start ${startID} heeft al een landingstijd, starttijd niet opgeslagen`);
             }
             else
             {
@@ -43,9 +49,14 @@ export class HeliosOutboundWorker implements OnModuleInit {
                     STARTTIJD: DateTime.now().toFormat('HH:mm'),
                 }
 
-                this.startsService.updateStart(s).then(() => {
-                    // andere services (bv. websocket/UI) laten weten dat de starttijd nu bekend is
-                    this.eventEmitter.emit(HeliosEvents.OnStartRecorded, startID);
+                this.startsService.updateStart(s).then((opgeslagen) => {
+                    // updateStart() vangt fouten zelf af en geeft dan undefined terug
+                    if (!opgeslagen) {
+                        this.logger.error(`Error updating starttijd: ${startID}`);
+                        return;
+                    }
+                    // andere services (lokale cache, websocket/UI) laten weten dat de starttijd nu bekend is
+                    this.eventEmitter.emit(HeliosEvents.OnStartRecorded, startID, s.STARTTIJD);
                 }).catch(() => {
                     this.logger.error(`Error updating starttijd: ${startID}`);
                 });

@@ -167,21 +167,45 @@ export class HeliosInboundWorker implements OnModuleInit {
         return this.vliegtuigenStore.filter(vliegtuig => vliegtuig.SLEEPKIST === true);
     }
 
-    // de meest recent start op van een gegeven vliegtuig
+    // De huidige start van een vliegtuig (de startsStore bevat alleen starts van vandaag die nog niet geland zijn).
+    // Eerst een start die al een starttijd heeft: de laatst gestarte (laatste STARTTIJD, bij gelijke tijd het
+    // hoogste ID). Een oudere start zonder landingstijd is dan een vorige vlucht waarvan de landing gemist is.
+    // Is er geen gestarte start, dan de eerst ingevoerde start zonder starttijd.
     public getStart(vliegtuigID: number): HeliosStartDataset {
-        const starts : HeliosStartDataset[] = this.startsStore.filter((start) => start.VLIEGTUIG_ID === vliegtuigID).sort(
-            (a, b) =>
-            {
-                if (a.STARTTIJD === null) {
-                    return 1;
-                }
-                if (b.STARTTIJD === null) {
-                    return -1;
-                }
-                return a.ID - b.ID;
-            });
+        const starts = this.startsStore.filter((start) => start.VLIEGTUIG_ID === vliegtuigID);
 
-        return (starts.length > 0) ? starts[0] : null;
+        const gestart = starts.filter((start) => !!start.STARTTIJD).sort((a, b) =>
+            (a.STARTTIJD !== b.STARTTIJD) ? b.STARTTIJD.localeCompare(a.STARTTIJD) : b.ID - a.ID);
+        if (gestart.length > 0) {
+            return gestart[0];
+        }
+        return this.getOngestarteStart(vliegtuigID);
+    }
+
+    // De start waar een zojuist gedetecteerde start (opstijgen vanaf de grond) bij hoort. Heeft het vliegtuig een
+    // start zonder starttijd, dan is dat deze vlucht, ook als een vorige vlucht nog niet is afgesloten (landing
+    // gemist). Anders de huidige start (getStart); heeft die al een starttijd, dan laat de outbound worker hem staan.
+    public getStartVoorVertrek(vliegtuigID: number): HeliosStartDataset {
+        return this.getOngestarteStart(vliegtuigID) ?? this.getStart(vliegtuigID);
+    }
+
+    // de eerst ingevoerde (laagste ID) start van dit vliegtuig zonder starttijd
+    private getOngestarteStart(vliegtuigID: number): HeliosStartDataset {
+        const ongestart = this.startsStore
+            .filter((start) => start.VLIEGTUIG_ID === vliegtuigID && !start.STARTTIJD)
+            .sort((a, b) => a.ID - b.ID);
+        return (ongestart.length > 0) ? ongestart[0] : null;
+    }
+
+    // De starttijd is door Flarm in Helios opgeslagen (helios-outbound-worker.ts). Direct in de lokale cache
+    // bijwerken, zodat getStart() de nieuwe vlucht teruggeeft en niet wacht op MQTT of de volgende polling-ronde.
+    @OnEvent(HeliosEvents.OnStartRecorded)
+    onStartRecorded(startID: number, starttijd: string): void {
+        const start = this.getStartByID(startID);
+        if (start && !start.STARTTIJD) {
+            start.STARTTIJD = starttijd;
+            this.eventEmitter.emit(HeliosEvents.StartsGeladen);
+        }
     }
 
     // start op basis van database ID
