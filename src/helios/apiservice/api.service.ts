@@ -1,23 +1,29 @@
-
 import {KeyValueArray} from "../../common/utils";
 import {ConfigService} from "@nestjs/config";
 import {Injectable, Logger} from "@nestjs/common";
-import {EventEmitter2} from "@nestjs/event-emitter";
-import {HeliosEvents} from "../../shared/HeliosEvents";
+
+const REFRESH_COOKIE = 'Refresh';   // naam van de cookie met het refresh token (Helios.js LoginController)
 
 @Injectable()
 export class APIService {
-    // query-parameter namen die nooit in plaintext gelogd mogen worden (bv. het Helios-sessietoken
-    // dat Login/Login als query-parameter meekrijgt, zie login.service.ts)
+    // query-parameter namen die nooit in plaintext gelogd mogen worden
     private static readonly SENSITIVE_PARAM_NAMES = ['token', 'password', 'wachtwoord', 'secret', 'apikey', 'api_key'];
 
     private readonly logger = new Logger(APIService.name);
     private readonly URL:string = 'http://localhost:4200/api/'
     private BearerToken: string | null = null;
 
-    constructor(private readonly configService: ConfigService,
-                private readonly eventEmitter: EventEmitter2) {
+    // Het refresh token. Helios.js stuurt het als httpOnly cookie mee met Login/Login en Login/refresh; een browser
+    // bewaart die cookie zelf, wij bewaren hem hier en sturen hem mee met Login/refresh (zie vernieuwToken)
+    private refreshCookie: string | null = null;
 
+    // volledig opnieuw inloggen (LoginService.login), wordt door de LoginService geregistreerd
+    private herlogin: (() => Promise<boolean>) | null = null;
+
+    // lopend herstel van de sessie, gedeeld door gelijktijdige aanroepen die allemaal een 401 kregen
+    private herstel: Promise<boolean> | null = null;
+
+    constructor(private readonly configService: ConfigService) {
         const url = configService.get('Helios.url');
         if (url) this.URL = url;
 
@@ -26,38 +32,115 @@ export class APIService {
         }
     }
 
-    // opslaan van de token die we met inloggen hebben vekregen
-    async setBearerToken(token?: string) {
+    // opslaan van de token die we met inloggen hebben verkregen; zonder token ook het refresh token vergeten
+    setBearerToken(token?: string) {
         this.BearerToken = (token) ? token : null;
+        if (!token) {
+            this.refreshCookie = null;
+        }
+    }
+
+    setHerlogin(herlogin: () => Promise<boolean>) {
+        this.herlogin = herlogin;
+    }
+
+    // Nieuw access token ophalen met het refresh token (POST Login/refresh), zoals Pegasus dat ook doet. Helios.js
+    // geeft daarbij ook een nieuw refresh token (sliding expiry), dus zolang we regelmatig vernieuwen blijven we
+    // ingelogd zonder opnieuw met inlognaam en wachtwoord in te loggen.
+    async vernieuwToken(): Promise<boolean> {
+        if (!this.refreshCookie) {
+            return false;
+        }
+        try {
+            const response = await fetch(this.URL + 'Login/refresh', {
+                method: 'POST',
+                headers: {'Cookie': `${REFRESH_COOKIE}=${this.refreshCookie}`},
+            });
+            if (!response.ok) {
+                this.logger.warn(`Token vernieuwen mislukt: ${response.status}`);
+                return false;
+            }
+            this.bewaarRefreshCookie(response);
+            const login = await response.json();
+            const token = login?.Authentication?.AccessToken;
+            if (!token) {
+                return false;
+            }
+            this.BearerToken = token;
+            this.logger.verbose('Token vernieuwd');
+            return true;
+        }
+        catch (e) {
+            this.logger.warn(`Token vernieuwen mislukt: ${e?.message ?? e}`);
+            return false;
+        }
+    }
+
+    // Het access token is verlopen of ongeldig (401): eerst vernieuwen met het refresh token, lukt dat niet dan
+    // volledig opnieuw inloggen. Gelijktijdige aanroepen delen één poging.
+    private herstelSessie(): Promise<boolean> {
+        if (!this.herstel) {
+            this.herstel = (async () => {
+                if (await this.vernieuwToken()) {
+                    return true;
+                }
+                this.logger.warn('Helios-sessie verlopen, opnieuw inloggen...');
+                return this.herlogin ? await this.herlogin() : false;
+            })().finally(() => this.herstel = null);
+        }
+        return this.herstel;
+    }
+
+    // De Refresh cookie uit het antwoord van Login/Login of Login/refresh bewaren
+    bewaarRefreshCookie(response: Response) {
+        const cookies: string[] = (response.headers as any).getSetCookie?.() ?? [];
+        for (const cookie of cookies) {
+            const [naamWaarde] = cookie.split(';');
+            const idx = naamWaarde.indexOf('=');
+            if (naamWaarde.substring(0, idx).trim() === REFRESH_COOKIE) {
+                this.refreshCookie = naamWaarde.substring(idx + 1).trim();
+            }
+        }
+    }
+
+    // Verstuur het request met het bearer token. Krijgen we een 401 terwijl we ons eigen token meestuurden, dan de
+    // sessie herstellen (vernieuwen of opnieuw inloggen) en het request één keer opnieuw versturen. Niet voor de
+    // Login/ endpoints zelf en niet als de aanroeper zelf een Authorization header meegeeft (Basic auth bij inloggen).
+    private async verstuur(url: string, method: string, headers?: Headers, body?: string|FormData): Promise<Response> {
+        const apiHeaders: Headers = headers ?? new Headers();
+        const eigenBearer = !apiHeaders.has('Authorization') && !!this.BearerToken;
+        const verstuurdToken = this.BearerToken;
+        if (eigenBearer) {
+            apiHeaders.set('Authorization', "Bearer " + this.BearerToken);
+        }
+        else if (!apiHeaders.has('Authorization') && !url.toLowerCase().startsWith('login/')) {
+            this.logger.warn(`Niet ingelogd, ${this.redactSensitiveParams(url)}`);
+        }
+
+        const heliosUrl = this.URL + url;
+        this.logger.verbose(`${method} ${this.redactSensitiveParams(heliosUrl)}`);
+
+        let response = await fetch(heliosUrl, {method, headers: apiHeaders, body});
+        if (url.toLowerCase().startsWith('login/')) {
+            this.bewaarRefreshCookie(response);
+        }
+
+        // is het token intussen al vernieuwd (door een gelijktijdige aanroep), dan direct opnieuw proberen
+        if (response.status === 401 && eigenBearer && !url.toLowerCase().startsWith('login/') &&
+            (this.BearerToken !== verstuurdToken || await this.herstelSessie())) {
+            apiHeaders.set('Authorization', "Bearer " + this.BearerToken);
+            response = await fetch(heliosUrl, {method, headers: apiHeaders, body});
+        }
+        return response;
     }
 
     async get(url: string, params?: KeyValueArray, headers?: Headers): Promise<Response> {
         if (params) {
             url = this.prepareEndpoint(url, params);
         }
-
-        const apiHeaders: Headers =  (headers) ? headers : new Headers();
-        if (!apiHeaders?.has('Authorization') && this.BearerToken) {
-            apiHeaders.append('Authorization', "Bearer " + this.BearerToken);
-        }
-        else
-        {
-            if (!url.toLowerCase().includes('login')) {
-                this.logger.warn(`Unauthorized, ${url}`);
-            }
-        }
-
-        const heliosUrl  = this.URL + url;
-        this.logger.verbose(`GET ${this.redactSensitiveParams(heliosUrl)}`);
-
-        const response = await fetch(heliosUrl, {
-            method: 'GET',
-            headers: apiHeaders,
-            credentials: 'include'
-        });
-
+        const response = await this.verstuur(url, 'GET', headers);
         if (!response.ok) {
-            this.handleError(response, heliosUrl);
+            this.handleError(response, this.URL + url);
         }
         return response;
     }
@@ -65,42 +148,18 @@ export class APIService {
     // Aanroepen post request om het aanmaken van nieuw record
     // Dit is een string voor JSON, of FormData voor foto's
     async post(url: string, body: string|FormData, headers?: Headers): Promise<Response> {
-        const apiHeaders: Headers =  (headers) ? headers : new Headers();
-        if (!apiHeaders?.has('Authorization') && this.BearerToken) {
-            apiHeaders.append('Authorization', "Bearer " + this.BearerToken);
-        }
-        const heliosUrl = `${this.URL}${url}`;
-        const response = await fetch(heliosUrl, {
-            method: 'POST',
-            headers: apiHeaders,
-            body: body,
-            credentials: 'include'
-        });
-        //todo response heeft een .ok property. Mogelijk beter te gebruiken? (Zoals get())
+        const response = await this.verstuur(url, 'POST', headers, body);
         if (response.status != 200) {  // 200 is normaal voor post
-            this.handleError(response, heliosUrl, body);
+            this.handleError(response, this.URL + url, body);
         }
-
         return response;
     }
 
     // Aanroepen put request om record te wijzigen
     async put(url: string, body: string, headers?: Headers): Promise<Response> {
-
-        const apiHeaders: Headers =  (headers) ? headers : new Headers();
-        if (!apiHeaders?.has('Authorization') && this.BearerToken) {
-            apiHeaders.append('Authorization', "Bearer " + this.BearerToken);
-        }
-        const heliosUrl = `${this.URL}${url}`;
-        const response = await fetch(heliosUrl, {
-            method: 'PUT',
-            headers: apiHeaders,
-            body: body,
-            credentials: 'include'
-        });
-        // todo .ok property gebruiken?
+        const response = await this.verstuur(url, 'PUT', headers, body);
         if (response.status != 200) {  // 200 is normaal voor put
-            this.handleError(response, heliosUrl, body);
+            this.handleError(response, this.URL + url, body);
         }
         return response;
     }
@@ -110,21 +169,9 @@ export class APIService {
         if (params) {
             url = this.prepareEndpoint(url, params);
         }
-
-        const apiHeaders: Headers = new Headers();
-        if (!apiHeaders?.has('Authorization') && this.BearerToken) {
-            apiHeaders.append('Authorization', "Bearer " + this.BearerToken);
-        }
-
-        const heliosUrl = `${this.URL}${url}`;
-        const response = await fetch(heliosUrl, {
-            method: 'DELETE',
-            headers: apiHeaders,
-            credentials: 'include'
-        });
-        // todo .ok gebruiken?
+        const response = await this.verstuur(url, 'DELETE');
         if (response.status != 204) { // 204 is normaal voor delete
-            this.handleError(response, heliosUrl);
+            this.handleError(response, this.URL + url);
         }
     }
 
@@ -133,22 +180,9 @@ export class APIService {
         if (params) {
             url = this.prepareEndpoint(url, params);
         }
-
-        const apiHeaders: Headers = new Headers();
-        if (!apiHeaders?.has('Authorization') && this.BearerToken) {
-            apiHeaders.append('Authorization', "Bearer " + this.BearerToken);
-        }
-
-        const heliosUrl = `${this.URL}${url}`;
-        const response = await fetch(heliosUrl, {
-            method: 'PATCH',
-            headers: apiHeaders,
-            credentials: 'include'
-        });
-
-        // todo .ok gebruiken?
-        if (response.status != 202) { // 204 is normaal voor patch
-            this.handleError(response, heliosUrl);
+        const response = await this.verstuur(url, 'PATCH');
+        if (response.status != 202) {
+            this.handleError(response, this.URL + url);
         }
     }
 
@@ -202,18 +236,6 @@ export class APIService {
         if (response.status !== 304) {
             this.logger.error(errorMsg);
         }
-
-        // Helios geeft 501 terug als de sessie/token niet meer geldig is; elke volgende aanroep zou
-        // dan ook blijven falen. We negeren dit alleen voor Login/Login zelf (dat is de aanroep die
-        // de recovery hieronder gebruikt om opnieuw in te loggen; zou die zelf ook met 501 falen
-        // tijdens een Helios-storing, dan zou hij zichzelf blijven triggeren). Login/Relogin telt
-        // hier NIET als login-endpoint: dat is precies de aanroep die keepHeliosAlive() elke 10
-        // minuten doet, en een 501 daarop is het signaal dat de sessie dood is en er via een
-        // volledige login (LoginService.login()) opnieuw ingelogd moet worden.
-        if (response.status === 501 && !url.toLowerCase().includes('login/login')) {
-            this.eventEmitter.emit(HeliosEvents.SessionExpired);
-        }
-
         throw error;
     }
 }

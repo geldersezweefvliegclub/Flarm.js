@@ -1,90 +1,76 @@
-
 import {Base64} from 'js-base64';
 import {APIService} from   "./api.service";
 import {ConfigService} from "@nestjs/config";
 import {Injectable, Logger} from "@nestjs/common";
-import {OnEvent} from "@nestjs/event-emitter";
-import {HeliosEvents} from "../../shared/HeliosEvents";
 
-interface BearerToken {
-    TOKEN: string;
+// antwoord van Helios.js Login/Login en Login/refresh; het refresh token komt als cookie mee (zie APIService)
+interface LoginTokenResponse {
+    Authentication: { AccessToken: string; ExpiresInMs: number };
 }
 
+// Flarm.js blijft ingelogd bij Helios.js, net als de starttoren (Pegasus):
+//  - bij het opstarten één keer inloggen met inlognaam en wachtwoord (Basic authentication, Login/Login)
+//  - daarna regelmatig het access token vernieuwen met het refresh token (Login/refresh, zie vernieuwSessie)
+//  - krijgt een aanroep toch een 401, dan vernieuwt de APIService het token en probeert het opnieuw
+//  - alleen als vernieuwen niet lukt (bv. refresh token verlopen of Helios.js herstart) opnieuw inloggen
 @Injectable()
 export class LoginService  {
     private readonly logger = new Logger(LoginService.name);
     isLoggedIn: boolean = false;
-    private reloginInProgress = false;   // voorkomt dat meerdere gelijktijdig falende aanroepen elk apart opnieuw inloggen
+    private loginBezig: Promise<boolean> | null = null;   // gelijktijdige login-aanroepen delen één poging
 
     constructor(private readonly configService: ConfigService,
-                private readonly apiService: APIService) { }
-
-    async login(): Promise<boolean> {
-        const HeliosConfig = this.configService.get('Helios');
-        const gebruikersnaam = HeliosConfig.username;
-        const wachtwoord = HeliosConfig.password;
-
-        const headers = new Headers(
-            {
-                'Authorization': 'Basic ' + Base64.encode(`${gebruikersnaam}:${wachtwoord}`)
-            });
-
-        const response: Response = await this.apiService.get('Login/Login', undefined, headers);
-
-        if (response.ok) {
-            const login: BearerToken = await response.json();
-            this.apiService.setBearerToken(login.TOKEN);
-            this.isLoggedIn = true;
-            return true;
-        }
-        return false;
+                private readonly apiService: APIService) {
+        this.apiService.setHerlogin(() => this.login());
     }
 
-    // Haal nieuw token op zodat de sessie alive blijft
-    async relogin(): Promise<boolean> {
-        try {
-            const response: Response = await this.apiService.get('Login/Relogin');
-            if (response.ok) {
-                const login: BearerToken = await response.json();
+    // Volledig inloggen met inlognaam en wachtwoord
+    login(): Promise<boolean> {
+        if (!this.loginBezig) {
+            this.loginBezig = this.doeLogin().finally(() => this.loginBezig = null);
+        }
+        return this.loginBezig;
+    }
 
-                this.apiService.setBearerToken(login.TOKEN);
-                this.isLoggedIn = true;
+    private async doeLogin(): Promise<boolean> {
+        const HeliosConfig = this.configService.get('Helios');
+        const headers = new Headers({
+            'Authorization': 'Basic ' + Base64.encode(`${HeliosConfig.username}:${HeliosConfig.password}`)
+        });
+
+        try {
+            const response: Response = await this.apiService.get('Login/Login', undefined, headers);
+            const login: LoginTokenResponse = await response.json();
+            const token = login?.Authentication?.AccessToken;
+            if (!token) {
+                throw new Error('Login/Login gaf geen access token, is HELIOS_URL een Helios.js api?');
             }
+            this.apiService.setBearerToken(token);
+            this.isLoggedIn = true;
+            this.logger.log('Ingelogd bij Helios');
+            return true;
         }
         catch (e) {
             this.apiService.setBearerToken();
             this.isLoggedIn = false;
+            this.logger.error(`Inloggen bij Helios mislukt: ${e?.message ?? e?.beschrijving ?? JSON.stringify(e)}`);
             return false;
         }
-        return true;
+    }
+
+    // Houd de sessie in leven: vernieuw het access token met het refresh token. Lukt dat niet, of zijn we nog niet
+    // ingelogd, dan opnieuw inloggen.
+    async vernieuwSessie(): Promise<boolean> {
+        if (this.isLoggedIn && await this.apiService.vernieuwToken()) {
+            return true;
+        }
+        if (this.isLoggedIn) {
+            this.logger.warn('Token vernieuwen mislukt, opnieuw inloggen');
+        }
+        return this.login();
     }
 
     isIngelogd(): boolean {
         return this.isLoggedIn;
-    }
-
-    // De Helios-sessie is verbroken (zie APIService.handleError, HTTP 501 op een niet-login-aanroep).
-    // Eén nieuwe, volledige login (niet relogin, want de sessie is niet zomaar te verversen) is
-    // voldoende om alle volgende API-aanroepen weer te laten werken. Loopt er al een login-poging
-    // (bv. omdat meerdere aanroepen rond hetzelfde moment faalden), dan negeren we het dubbele event.
-    @OnEvent(HeliosEvents.SessionExpired)
-    async handleSessionExpired(): Promise<void> {
-        if (this.reloginInProgress)
-            return;
-
-        this.reloginInProgress = true;
-        this.isLoggedIn = false;
-        this.apiService.setBearerToken();   // dode token direct laten vallen, geen requests meer met een ongeldig token
-
-        this.logger.warn('Helios-sessie verbroken (501), opnieuw inloggen...');
-        try {
-            await this.login();
-        }
-        catch (e) {
-            this.logger.error(`Opnieuw inloggen bij Helios mislukt: ${e?.message ?? e}`);
-        }
-        finally {
-            this.reloginInProgress = false;
-        }
     }
 }
