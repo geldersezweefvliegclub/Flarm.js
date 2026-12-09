@@ -1,13 +1,4 @@
-
-import * as fs from 'fs';
-import * as yaml from 'js-yaml';
-import { join } from 'path';
 import { randomUUID } from 'crypto';
-import { dayOfYear } from './utils';
-import {Logger} from "@nestjs/common";
-
-
-const YAML_CONFIG_FILENAME = 'flarm-config.yaml';
 
 interface FlarmConfig { // Define the configuration interface
     OGN: {
@@ -24,7 +15,6 @@ interface FlarmConfig { // Define the configuration interface
         url: string;
         username: string;
         password: string;
-        token: string;
     }
     MQTT: {
         brokerUrl: string;
@@ -35,65 +25,45 @@ interface FlarmConfig { // Define the configuration interface
     Vliegveld: {
         code: string;
         hoogte: number;
-
-        Banen?: {
-            code: string;
-            GeoJSON: string;
-        }[];
+        GeoJSON: string;    // pad naar GeoJSON met per feature properties.banen; leeg = geen geofence
     }
 }
+// Leest een env-variabele; lege waarde telt als niet gezet
+const env = (name: string, fallback: string = ''): string => {
+    const value = process.env[name];
+    return value !== undefined && value !== '' ? value : fallback;
+}
+
 export default () => {
+    // Alle configuratie komt uit de omgeving (.env), net als bij de andere applicaties
     const flarmConfig: FlarmConfig = {
-        OGN:
-            {
-            simulator: null,
-            aprsServer: 'aprs.glidernet.org',
-            aprsPort: 14580,
-            aprsUser: '',
-            aprsPass: "-",
+        OGN: {
+            simulator: env('OGN_SIMULATOR') || null,
+            aprsServer: env('OGN_APRS_SERVER', 'aprs.glidernet.org'),
+            aprsPort: Number(env('OGN_APRS_PORT', '14580')),
+            aprsUser: env('OGN_APRS_USER', randomUUID().split('-')[0].toUpperCase()),
+            aprsPass: env('OGN_APRS_PASS', '-'),
             aprsName: 'node-ogn',
             aprsVersion: "0.0.1",
-            aprsFilter: "r/52.06/5.94/150"
+            aprsFilter: env('OGN_APRS_FILTER', 'r/52.06/5.94/150'),
         },
         Helios: {
-            url: 'http://helios:3000',
-            username: 'gebruiker',
-            password: 'wachtwoord',
-            token: '',
+            url: env('HELIOS_URL', 'http://helios:3000'),
+            username: env('HELIOS_USERNAME', 'gebruiker'),
+            password: env('HELIOS_PASSWORD', 'wachtwoord'),
         },
         MQTT: {
-            brokerUrl: '',
-            topic: 'gezc/helios',
-            username: '',
-            password: '',
+            brokerUrl: env('MQTT_BROKER_URL'),
+            topic: env('MQTT_TOPIC', 'gezc/helios'),
+            username: env('MQTT_USERNAME'),
+            password: env('MQTT_PASSWORD'),
         },
         Vliegveld: {
-            code: 'EHTL',
-            hoogte: 80,
-
-            Banen: undefined
+            code: env('VLIEGVELD_CODE', 'EHTL'),
+            hoogte: Number(env('VLIEGVELD_HOOGTE', '80')),
+            GeoJSON: env('VLIEGVELD_GEOJSON'),
         }
     }
-    flarmConfig.OGN.aprsUser = randomUUID().split('-')[0].toUpperCase();
-
-    const configFile = process.env.FLARM_CONFIG ?? join(process.cwd(), '/', YAML_CONFIG_FILENAME)
-    const logger = new Logger()
-    try
-    {
-        const cfg = yaml.load(fs.readFileSync(configFile, 'utf8')) as Record<string, any>;
-
-        Object.keys(cfg).forEach((key) => {
-            if (flarmConfig[key]) {
-                flarmConfig[key] = { ...flarmConfig[key], ...cfg[key] };
-            }
-        });
-    }
-    catch (e) {
-        logger.error(`Failed to load configuration from ${configFile}: ${e.message}`);
-    }
-
-    const today = new Date()
-    flarmConfig.Helios.token = dayOfYear(today).toString() + flarmConfig.Helios.token;
 
     return flarmConfig;
 };

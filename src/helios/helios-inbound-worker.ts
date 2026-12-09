@@ -224,21 +224,21 @@ export class HeliosInboundWorker implements OnModuleInit {
     // zodat we kunnen bepalen of een vliegtuig binnen of buiten het vliegveld vliegt.
     @Cron('0 */10 * * * *')
     loadGeoFence() {
-        if (this.configService.get('Vliegveld.Banen') === undefined)
+        const fileGeoJSON: string = this.configService.get('Vliegveld.GeoJSON');
+        if (!fileGeoJSON)                                                           // geen GeoJSON = geen geofence
         {
             this.geoFence = undefined;
             return
         }
 
         this.dagInfoService.getDagInfo().then((di) => {
-            const banen = this.configService.get('Vliegveld.Banen');
-
             if (!di) {                                                              // daginfo niet beschikbaar
                 this.geoFence = [[0.000, 0.000], [0.001,0.001], [0.002,0.002]];     //hier vliegt niemand, dus geen flarm verwerken
+                return;
             }
-            else if (this.vliegveld)
-            {
-                var baanCode = undefined;
+
+            let baanCode: string = undefined;
+            if (this.vliegveld) {
                 if (di.VELD_ID === this.vliegveld.ID) {
                     baanCode = di.BAAN_CODE;
                 }
@@ -246,21 +246,27 @@ export class HeliosInboundWorker implements OnModuleInit {
                     baanCode = di.BAAN_CODE2;
                 }
             }
-
             this.logger.verbose(`Baan code ${baanCode}`);
-            const bObj = banen.find((baan) => baan.code === baanCode);
+            if (!baanCode) {
+                return;
+            }
 
-            if (bObj) {
-                const fileGeoJSON = bObj.GeoJSON
-                try
-                {
-                    const fileContents = fs.readFileSync(fileGeoJSON, 'utf8');
-                    this.geoFence = JSON.parse(fileContents).features[0].geometry.coordinates[0];
-                    this.logger.log(`GeoJSON file found ${fileGeoJSON}`);
+            // elke feature in de GeoJSON heeft in properties.banen de baancodes waarvoor die polygoon geldt
+            try
+            {
+                const geoJSON = JSON.parse(fs.readFileSync(fileGeoJSON, 'utf8'));
+                const feature = geoJSON.features?.find((f) => f.properties?.banen?.includes(baanCode));
+
+                if (feature) {
+                    this.geoFence = feature.geometry.coordinates[0];
+                    this.logger.log(`Geofence voor baan ${baanCode} geladen uit ${fileGeoJSON}`);
                 }
-                catch (e) {
-                    this.logger.error(`Error parsing GeoJSON file ${fileGeoJSON}`);
+                else {
+                    this.logger.warn(`Geen polygoon voor baan ${baanCode} in ${fileGeoJSON}`);
                 }
+            }
+            catch (e) {
+                this.logger.error(`Error parsing GeoJSON file ${fileGeoJSON}: ${e?.message ?? e}`);
             }
         }).catch((e) => {
             this.logger.error(`Error ophalen daginfo: ${e?.message ?? e}`);

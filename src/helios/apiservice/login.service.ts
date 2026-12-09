@@ -23,19 +23,13 @@ export class LoginService  {
         const HeliosConfig = this.configService.get('Helios');
         const gebruikersnaam = HeliosConfig.username;
         const wachtwoord = HeliosConfig.password;
-        const token = HeliosConfig.token;
 
         const headers = new Headers(
             {
                 'Authorization': 'Basic ' + Base64.encode(`${gebruikersnaam}:${wachtwoord}`)
             });
 
-        let params: any;
-        if ((token) && (token !== "")) {
-            params = {'token': token as string}
-        }
-
-        const response: Response = await this.apiService.get('Login/Login', params, headers);
+        const response: Response = await this.apiService.get('Login/Login', undefined, headers);
 
         if (response.ok) {
             const login: BearerToken = await response.json();

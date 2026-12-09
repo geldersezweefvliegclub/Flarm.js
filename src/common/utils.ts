@@ -4,13 +4,6 @@ export interface KeyValueArray {
     [key: string]: string | number | boolean
 }
 
-export function dayOfYear(date: Date): number {
-    const start = new Date(date.getFullYear(), 0, 0);
-    const diff = date.getTime() - start.getTime();
-    const oneDay = 1000 * 60 * 60 * 24;
-    return Math.floor(diff / oneDay);
-}
-
 
 export function datumDMJ(ISOdatum: string): string {
     if (ISOdatum.includes(":"))     // er zit ook een tijd in

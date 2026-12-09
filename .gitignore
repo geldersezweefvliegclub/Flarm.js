@@ -93,7 +93,7 @@ out
 dist
 .idea
 
-flarm-config.yaml
-/flarm-config-EHTL.yaml
 /ogn-logs/
 /parsed-logs/
+/recordings/
+.DS_Store

@@ -73,16 +73,19 @@ De meegeleverde `Dockerfile` bouwt in twee stappen (builder + slanke runtime-ima
 
 ```bash
 docker build -t flarm-js .
-docker run --env-file .env -v $(pwd)/flarm-config.yaml:/app/flarm-config.yaml flarm-js
+docker run --env-file .env -v $(pwd)/EHTL.geojson:/app/EHTL.geojson flarm-js
 ```
 
-Zorg dat `.env` en `flarm-config.yaml` (zie [Configuratie](#configuratie)) bij het draaien
-beschikbaar zijn — ze worden niet in het image gebakken.
+Zorg dat `.env` (zie [Configuratie](#configuratie)) bij het draaien beschikbaar is en dat het
+GeoJSON-bestand met de baangeometrie via een volume-mapping in de container staat, op het pad
+dat in `VLIEGVELD_GEOJSON` staat (hier `/app/EHTL.geojson`, dus `VLIEGVELD_GEOJSON=./EHTL.geojson`).
+Geen van beide wordt in het image gebakken.
 
 ## Configuratie
 
-Configuratie komt uit twee bronnen: een `.env`-bestand (procesomgeving/infrastructuur) en
-een YAML-bestand (applicatie-instellingen, zie `common/configuration.ts`).
+Alle configuratie komt, net als bij de andere applicaties, uit een `.env`-bestand (zie
+`common/configuration.ts` voor de standaardwaarden). Alleen de baangeometrie staat in een
+apart GeoJSON-bestand, waar `VLIEGVELD_GEOJSON` naar verwijst.
 
 ### `.env`
 
@@ -92,66 +95,48 @@ Zie `example.env` als startpunt, kopieer naar `.env`:
 |---|---|
 | `NODE_ENV` | Omgevingsnaam, wordt alleen gebruikt in de logging-metadata. |
 | `INSTANCE` | Naam van deze instantie/deployment, voor de logging-metadata en de naam in de heartbeat (`Flarm API/<INSTANCE>`). |
-| `FLARM_CONFIG` | Pad naar het YAML-configuratiebestand (zie hieronder). Standaard `flarm-config.yaml` in de working directory. |
 | `OGN_LOG_DIR` | Map waarin de ruwe, binnenkomende OGN/APRS-regels worden weggeschreven (zie `ogn-recorder.ts`). Leeg = niet opnemen. |
 | `PARSED_LOG_DIR` | Map waarin de verwerkte, per-bericht statusdata wordt weggeschreven (zie `parsed-logger.ts`). Leeg = niet opnemen. |
 | `LOGGER_LEVEL` | Winston log-niveau (`debug`, `verbose`, `info`, ...). |
 | `LOGGER_SERVER_URL` | (optioneel) URL van een [Seq](https://datalust.co/seq) log-server; als gezet, worden logs ook daarheen gestuurd. |
 | `LOGGER_API_KEY` | (optioneel) API-key voor bovenstaande Seq-server. |
+| `OGN_SIMULATOR` | Pad naar een opgenomen sessie (zie `OGN_LOG_DIR`) die wordt afgespeeld in plaats van een live verbinding. Leeg = live verbinden. |
+| `OGN_APRS_SERVER` | APRS-IS server. Standaard `aprs.glidernet.org`. |
+| `OGN_APRS_PORT` | APRS-IS poort. Standaard `14580`. |
+| `OGN_APRS_USER` | APRS-IS login-naam, bv. `GEZC-EHTL`. Leeg = willekeurig gegenereerd. |
+| `OGN_APRS_FILTER` | Geografisch filter `r/lat/lon/radius(km)`, bv. `r/52.06/5.94/15`. |
+| `MQTT_BROKER_URL` | Broker waarop Helios wijzigingen publiceert, bv. `mqtt://broker.example.com:1883`. Leeg = MQTT uitgeschakeld (alleen polling, geen heartbeat). |
+| `MQTT_TOPIC` | Topic waarop Helios.js publiceert. Standaard `gezc/helios`. |
+| `MQTT_USERNAME` / `MQTT_PASSWORD` | (optioneel) Inloggegevens voor de broker. |
+| `HELIOS_URL` | Basis-URL van de Helios-API. |
+| `HELIOS_USERNAME` / `HELIOS_PASSWORD` | Inloggegevens voor de Helios-API. |
+| `VLIEGVELD_CODE` | Het vliegveld dat gevolgd wordt; moet overeenkomen met een `CODE` in Helios (zie ref_types). Standaard `EHTL`. |
+| `VLIEGVELD_HOOGTE` | Veldhoogte in meters, voor AGL-hoogteberekeningen. Standaard `80`. |
+| `VLIEGVELD_GEOJSON` | Pad naar het GeoJSON-bestand met de baanpolygonen (zie hieronder). Leeg = geen geofence, alle posities tellen als binnen het veld. |
 
-### `flarm-config.yaml`
+### Baangeometrie (GeoJSON)
 
-Zie `flarm-config-template.yaml` als startpunt (kopiëren naar `flarm-config.yaml`, of het
-pad instellen via `FLARM_CONFIG`). Standaardwaarden staan in `common/configuration.ts` en
-worden overschreven door wat er in dit bestand staat.
+`VLIEGVELD_GEOJSON` wijst naar een GeoJSON `FeatureCollection` met één `Polygon`-feature per
+baan(combinatie). In `properties.banen` staan de baancodes (zoals in Helios) waarvoor die
+polygoon geldt. Zie `EHTL.geojson` als voorbeeld; het bestand is te bewerken met bv.
+[geojson.io](https://geojson.io) of QGIS.
 
-```yaml
-OGN:
-  simulator: ""              # pad naar een opgenomen sessie (zie OGN_LOG_DIR); leeg = live verbinden
-  aprsServer: "aprs.glidernet.org"
-  aprsPort: 14580
-  aprsUser: "GEZC-EHTL"       # APRS-IS login-naam; wordt anders willekeurig gegenereerd
-  aprsFilter: 'r/52.06/5.94/15'   # geografisch filter: r/lat/lon/radius(km)
-
-Helios:
-  url: ""                    # basis-URL van de Helios-API
-  username: ''
-  password: ''
-  token: ''                  # optioneel: vast token-onderdeel, zie login.service.ts
-
-MQTT:
-  brokerUrl: ''               # bv. 'mqtt://broker.example.com'; leeg = MQTT uitgeschakeld
-  topic: 'gezc/helios'        # Helios.js publiceert zijn wijzigingen op gezc/helios
-  username: ''
-  password: ''
-
-Vliegveld:
-  code: 'EHTL'                 # moet dezelfde zijn als in Helios (zie ref_types)
-  hoogte: 80                  # veldhoogte in meters, voor AGL-hoogteberekening
-  Banen:
-    - code: '22R'
-      GeoJSON: '/pad/naar/EHTL t-strip.json'
-    # ... één entry per baan/richting
+```json
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": { "naam": "04C-22C", "banen": ["04C", "22C"] },
+      "geometry": { "type": "Polygon", "coordinates": [[[5.91, 52.05], "..."]] }
+    }
+  ]
+}
 ```
 
-Toelichting per sectie:
-
-- **`OGN`** — verbinding met het OGN/APRS-netwerk waar Flarm-posities vandaan komen
-  (`flarm-ogn.service.ts`). Is `simulator` gezet, dan wordt in plaats van een live
-  verbinding een eerder opgenomen bestand afgespeeld (handig voor lokaal ontwikkelen/testen,
-  zie ook `OGN_LOG_DIR`).
-- **`Helios`** — inloggegevens en basis-URL van de Helios-API (`helios/apiservice/*`). Het
-  token wordt bij het inloggen automatisch met de dag-van-het-jaar gecombineerd
-  (`login.service.ts`).
-- **`MQTT`** — optionele broker waarop Helios wijzigingen publiceert (`mqtt.service.ts`).
-  Laat `brokerUrl` leeg om MQTT uit te schakelen; de applicatie valt dan terug op de
-  periodieke polling in `helios-inbound-worker.ts`.
-- **`Vliegveld`** — het vliegveld dat gevolgd wordt (moet overeenkomen met een `CODE` in
-  Helios) en de veldhoogte (voor AGL-hoogteberekeningen). `Banen` koppelt elke baan/richting
-  aan een GeoJSON-polygoon (zie de `EHTL *.json`-bestanden in de projectroot als voorbeeld).
-  Op basis van de actieve baan (uit de Helios-daginfo) wordt de bijbehorende polygoon
-  gebruikt om te bepalen of een vliegtuig zich binnen het vliegveld bevindt
-  (`getVliegveld`/`isInsidePolygon`/`loadGeoFence` in `helios-inbound-worker.ts`).
+Op basis van de actieve baan (uit de Helios-daginfo) wordt de bijbehorende polygoon gebruikt
+om te bepalen of een vliegtuig zich binnen het vliegveld bevindt
+(`getVliegveld`/`isInsidePolygon`/`loadGeoFence` in `helios-inbound-worker.ts`).
 
 ## Events
 
@@ -251,9 +236,9 @@ MqttService  ──  MQTT_* events  ──  HeliosInboundWorker (lokale cache: s
 - **Ruwe OGN-data**: als `OGN_LOG_DIR` gezet is, schrijft `ogn-recorder.ts` elke ontvangen
   regel (met timestamp) weg, per uur een nieuw bestand, oudere bestanden worden na een uur
   gecomprimeerd (`.gz`) en na 14 dagen verwijderd. Dit zijn ook de bestanden die je terug
-  kunt afspelen via `OGN.simulator` in `flarm-config.yaml`.
+  kunt afspelen via `OGN_SIMULATOR` in `.env`.
 - **Verwerkte data**: als `PARSED_LOG_DIR` gezet is, schrijft `parsed-logger.ts` elk verwerkt
   `FlarmDataWithStatus`-object weg (zelfde rotatie-/retentiebeleid als hierboven). Handig om
   achteraf te analyseren hoe de statusmachine een vlucht heeft geïnterpreteerd.
-- Beide opnames worden overgeslagen zolang `OGN.simulator` actief is (dan speel je immers al
+- Beide opnames worden overgeslagen zolang `OGN_SIMULATOR` gezet is (dan speel je immers al
   een opname af, en wil je die niet opnieuw wegschrijven).
