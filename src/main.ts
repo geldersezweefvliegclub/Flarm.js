@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
+import { maakAccessLog } from './common/access-log';
 import { WinstonModule } from 'nest-winston';
 import * as winston from 'winston';
 import { HeartbeatTransport } from './mqtt/heartbeat.transport';
@@ -59,9 +61,21 @@ process.on('uncaughtException', (err) => {
 });
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger
   });
+
+  // Achter een reverse proxy (Nginx Proxy Manager) is req.ip anders het adres van de proxy. Met TRUST_PROXY (bijv. 1)
+  // neemt Express het echte adres van de client uit X-Forwarded-For, o.a. voor de access log
+  if (process.env.TRUST_PROXY !== undefined) {
+    app.set('trust proxy', /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY);
+  }
+
+  // Access log van alle HTTP requests in het combined formaat, als ACCESS_LOG_DIR gezet is (zie access-log.ts)
+  const accessLog = maakAccessLog();
+  if (accessLog) {
+    app.use(accessLog);
+  }
   // bij SIGTERM/SIGINT netjes afsluiten: de HeartbeatService meldt dan nog "Applicatie gestopt"
   app.enableShutdownHooks();
   await app.listen(3000);

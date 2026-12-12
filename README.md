@@ -100,6 +100,9 @@ Zie `example.env` als startpunt, kopieer naar `.env`:
 | `LOGGER_LEVEL` | Winston log-niveau (`debug`, `verbose`, `info`, ...). |
 | `LOGGER_SERVER_URL` | (optioneel) URL van een [Seq](https://datalust.co/seq) log-server; als gezet, worden logs ook daarheen gestuurd. |
 | `LOGGER_API_KEY` | (optioneel) API-key voor bovenstaande Seq-server. |
+| `ACCESS_LOG_DIR` | (optioneel) Map voor de access log van alle HTTP requests, in het standaard *combined* formaat (Apache/nginx), te analyseren met bijv. GoAccess. Iedere dag een nieuw bestand: `access.log`, om middernacht hernoemd naar `access-JJJJ-MM-DD.log`. Leeg = geen access log. |
+| `ACCESS_LOG_DAGEN_BEWAREN` | (optioneel) Aantal dagen dat oude access log bestanden bewaard blijven. Standaard `31`. |
+| `TRUST_PROXY` | (optioneel) Achter een reverse proxy: het aantal proxies (`1` = alleen Nginx Proxy Manager), zodat het adres van de client uit `X-Forwarded-For` komt. Alleen zetten als Flarm.js uitsluitend via de proxy bereikbaar is. |
 | `OGN_SIMULATOR` | Pad naar een opgenomen sessie (zie `OGN_LOG_DIR`) die wordt afgespeeld in plaats van een live verbinding. Leeg = live verbinden. |
 | `OGN_APRS_SERVER` | APRS-IS server. Standaard `aprs.glidernet.org`. |
 | `OGN_APRS_PORT` | APRS-IS poort. Standaard `14580`. |
