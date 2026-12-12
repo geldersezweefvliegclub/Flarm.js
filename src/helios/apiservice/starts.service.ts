@@ -19,13 +19,13 @@ export class StartsService {
     async getStarts(verwijderd: boolean = false, zoekString?: string, params: KeyValueArray = {}): Promise<HeliosStartDataset[]> {
         let getParams: KeyValueArray = params;
 
-        if (this.startsCache === undefined) {
+        if (!this.startsCache) {
             this.startsCache = this.storageService.ophalen('starts-guid');      // nieuwe sleutel: oude bestanden hebben geen GUID
         }
 
         // kunnen alleen data ophalen als we ingelogd zijn
         if (!this.loginService.isIngelogd()) {
-            return  (this.startsCache === undefined) ? this.startsCache?.dataset as HeliosStartDataset[] : [];
+            return (this.startsCache?.dataset ?? []) as HeliosStartDataset[];
         }
 
         if ((this.startsCache != undefined)  && (this.startsCache.hash != undefined)) { // we hebben eerder de lijst opgehaald
@@ -48,7 +48,7 @@ export class StartsService {
                 this.logger.error(`Exception in starts.service.getStarts: ${JSON.stringify(e)}`);
             }
         }
-        return this.startsCache?.dataset as HeliosStartDataset[];
+        return (this.startsCache?.dataset ?? []) as HeliosStartDataset[];
     }
     async getStart(id: number): Promise<HeliosStart> {
         // kunnen alleen data ophalen als we ingelogd zijn

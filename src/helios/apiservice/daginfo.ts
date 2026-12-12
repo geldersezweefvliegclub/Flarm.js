@@ -18,21 +18,13 @@ export class DaginfoService {
     async getDagInfo(): Promise<HeliosDagInfosDataset | undefined> {
         let getParams: KeyValueArray = {};
 
-        if (this.dagInfoCache === undefined) {
+        if (!this.dagInfoCache) {
             this.dagInfoCache = this.storageService.ophalen('daginfo');
         }
 
         // kunnen alleen data ophalen als we ingelogd zijn
         if (!this.loginService.isIngelogd()) {
-            if (this.dagInfoCache === undefined)
-            {
-                return undefined;
-            }
-            else
-            {
-                const ds = this.dagInfoCache?.dataset as HeliosDagInfosDataset[];
-                return (ds.length > 0) ? ds[0] : undefined;
-            }
+            return this.vandaag();
         }
 
         if ((this.dagInfoCache != undefined)  && (this.dagInfoCache.hash != undefined)) { // we hebben eerder de lijst opgehaald
@@ -50,7 +42,16 @@ export class DaginfoService {
                 this.logger.warn(`Exception in daginfo.service.getDagInfo: ${JSON.stringify(e)}`);
             }
         }
-        const ds = this.dagInfoCache?.dataset as HeliosDagInfosDataset[];
-        return (ds.length > 0) ? ds[0] : undefined;
+        return this.vandaag();
+    }
+
+    // de daginfo van vandaag uit de cache; de cache kan leeg zijn (Helios niet bereikbaar) of van een andere dag
+    private vandaag(): HeliosDagInfosDataset | undefined {
+        const ds = this.dagInfoCache?.dataset as HeliosDagInfosDataset[] | undefined;
+        const di = ds?.[0];
+        if (!di || (di.DATUM && !di.DATUM.startsWith(DateTime.now().toISODate()))) {
+            return undefined;
+        }
+        return di;
     }
 }

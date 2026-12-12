@@ -96,7 +96,10 @@ export class HeliosInboundWorker implements OnModuleInit {
     loadStarts(): void {
         this.logger.verbose('StartsService: loadStarts');
         if (this.vliegveld === undefined) {
-            this.logger.error('Configuratie error: vliegveld is onbekend');
+            // nog niet geladen, bv. omdat Helios bij het opstarten niet bereikbaar was: opnieuw proberen en
+            // niet wachten tot de volgende keer dat de cron van loadVliegveld afgaat
+            this.logger.warn('Vliegveld nog onbekend, opnieuw ophalen');
+            this.loadVliegveld();
             return;
         }
 
@@ -123,14 +126,10 @@ export class HeliosInboundWorker implements OnModuleInit {
     loadVliegtuigen() {
         this.logger.verbose('VliegtuigenService: loadVliegtuigen');
         this.vliegtuigenService.getVliegtuigen().then((vliegtuigen) => {
-            if (vliegtuigen === undefined) {
-                this.vliegtuigenStore = [];
-            }
-            else {
-                vliegtuigen.forEach((vliegtuig) => {
-                    if (vliegtuig.FLARMCODE)                        // alleen vliegtuigen met flarmcode zijn interessant
-                        this.vliegtuigenStore.push(vliegtuig);
-                });
+            // alleen vliegtuigen met flarmcode zijn interessant. Geen lijst (niet ingelogd en geen cache), dan houden
+            // we de vliegtuigen die we al hadden
+            if (vliegtuigen.length > 0) {
+                this.vliegtuigenStore = vliegtuigen.filter((vliegtuig) => !!vliegtuig.FLARMCODE);
             }
         }).catch((e) => {
             this.logger.error(`Error ophalen vliegtuigen: ${e?.message ?? e}`);
@@ -145,8 +144,15 @@ export class HeliosInboundWorker implements OnModuleInit {
 
         this.logger.verbose('StartsService: loadVliegveld');
         this.typesService.getTypes({['GROEP']: 9 }).then((t) => {
-            this.vliegveld = t.find((type) => type.CODE.toLowerCase() === vliegveldCode.toLowerCase());
-            this.loadGeoFence();
+            const vliegveld = t.find((type) => type.CODE?.toLowerCase() === vliegveldCode?.toLowerCase());
+            if (vliegveld) {
+                this.vliegveld = vliegveld;
+                this.loadGeoFence();
+            }
+            else if (t.length > 0) {
+                this.logger.error(`Vliegveld '${vliegveldCode}' niet gevonden in Helios (types groep 9)`);
+            }
+            // geen types (niet ingelogd en geen cache): het eerder geladen vliegveld blijft staan
         }).catch((e) => {
             this.logger.error(`Error ophalen vliegveld: ${e?.message ?? e}`);
         });

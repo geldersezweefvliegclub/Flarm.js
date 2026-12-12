@@ -9,7 +9,7 @@ import {LoginService} from "./login.service";
 @Injectable()
 export class TypesService {
     private readonly logger = new Logger(TypesService.name);
-    private typesCache: HeliosTypes = { dataset: []};        // return waarde van API call
+    private typesCache: HeliosTypes = undefined;        // return waarde van API call
 
     constructor(private readonly apiService: APIService,
                 private readonly loginService: LoginService,
@@ -18,13 +18,13 @@ export class TypesService {
 
     async getTypes(params: KeyValueArray = {}): Promise<HeliosType[]> {
 
-        if (this.typesCache === undefined) {
+        if (!this.typesCache) {
             this.typesCache = this.storageService.ophalen('types');
         }
 
         // kunnen alleen data ophalen als we ingelogd zijn
         if (!this.loginService.isIngelogd()) {
-            return (this.typesCache === undefined) ? this.typesCache?.dataset as HeliosType[] : [];
+            return (this.typesCache?.dataset ?? []) as HeliosType[];
         }
 
         if ((this.typesCache != undefined)  && (this.typesCache.hash != undefined)) { // we hebben eerder de lijst opgehaald
@@ -40,6 +40,6 @@ export class TypesService {
                 this.logger.error(`Exception in types.service.getTypes: ${JSON.stringify(e)}`);
             }
         }
-        return this.typesCache?.dataset as HeliosType[];
+        return (this.typesCache?.dataset ?? []) as HeliosType[];
     }
 }

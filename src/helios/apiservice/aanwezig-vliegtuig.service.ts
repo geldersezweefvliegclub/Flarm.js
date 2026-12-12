@@ -10,7 +10,7 @@ import {LoginService} from "./login.service";
 @Injectable()
 export class AanwezigVliegtuigService {
     private readonly logger = new Logger(AanwezigVliegtuigService.name);
-    private aangemeldCache: HeliosAanwezigVliegtuigen = { dataset: []};        // return waarde van API call
+    private aangemeldCache: HeliosAanwezigVliegtuigen = undefined;        // return waarde van API call
 
     constructor(private readonly apiService: APIService,
                 private readonly loginService: LoginService,
@@ -19,13 +19,13 @@ export class AanwezigVliegtuigService {
 
     async getAanwezig(params: KeyValueArray = {}): Promise<HeliosType[]> {
 
-        if (this.aangemeldCache === undefined) {
+        if (!this.aangemeldCache) {
             this.aangemeldCache = this.storageService.ophalen('aanmeldingen');
         }
 
         // kunnen alleen data ophalen als we ingelogd zijn
         if (!this.loginService.isIngelogd()) {
-            return (this.aangemeldCache === undefined) ? this.aangemeldCache?.dataset as HeliosType[] : [];
+            return (this.aangemeldCache?.dataset ?? []) as HeliosType[];
         }
 
         if ((this.aangemeldCache != undefined)  && (this.aangemeldCache.hash != undefined)) { // we hebben eerder de lijst opgehaald
@@ -35,23 +35,18 @@ export class AanwezigVliegtuigService {
         try {
             const response = await this.apiService.get('AanwezigVliegtuigen/GetObjects', params);
             this.aangemeldCache = await response.json();
-            this.storageService.opslaan('types', this.aangemeldCache);
+            this.storageService.opslaan('aanmeldingen', this.aangemeldCache);
         } catch (e) {
             if ((e.responseCode !== 304) && (e.responseCode !== 704)) { // server bevat dezelfde starts als cache
-                this.logger.error(`Exception in types.service.getTypes: ${JSON.stringify(e)}`);
+                this.logger.error(`Exception in aanwezig-vliegtuig.service.getAanwezig: ${JSON.stringify(e)}`);
             }
         }
-        return this.aangemeldCache?.dataset as HeliosType[];
+        return (this.aangemeldCache?.dataset ?? []) as HeliosType[];
     }
 
     // is het vliegtuig reeds aangeneld ?
     isAangemeld(vliegtuigID: number): boolean {
-        if (this.aangemeldCache === undefined) {
-            return false;
-        }
-
-        const idx = this.aangemeldCache.dataset.findIndex((vliegtuig) => vliegtuig.VLIEGTUIG_ID === vliegtuigID);
-        return idx !== -1;
+        return this.aangemeldCache?.dataset?.some((vliegtuig) => vliegtuig.VLIEGTUIG_ID === vliegtuigID) ?? false;
     }
 
 

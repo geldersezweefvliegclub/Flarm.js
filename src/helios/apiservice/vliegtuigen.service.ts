@@ -18,13 +18,13 @@ export class VliegtuigenService {
     async getVliegtuigen(verwijderd: boolean = false, zoekString?: string, params: KeyValueArray = {}): Promise<HeliosVliegtuigenDataset[]> {
         let getParams: KeyValueArray = params;
 
-        if (this.vliegtuigenCache === undefined) {
+        if (!this.vliegtuigenCache) {
             this.vliegtuigenCache = this.storageService.ophalen('vliegtuigen');
         }
 
         // kunnen alleen data ophalen als we ingelogd zijn
         if (!this.loginService.isIngelogd()) {
-            return (this.vliegtuigenCache === undefined) ? this.vliegtuigenCache?.dataset as HeliosVliegtuigenDataset[] : [];
+            return (this.vliegtuigenCache?.dataset ?? []) as HeliosVliegtuigenDataset[];
         }
 
         if ((this.vliegtuigenCache != undefined)  && (this.vliegtuigenCache.hash != undefined)) { // we hebben eerder de lijst opgehaald
@@ -47,6 +47,6 @@ export class VliegtuigenService {
                 this.logger.error(`Exceptionin vliegtuigen.service.getVliegtuigen: ${JSON.stringify(e)}`);
             }
         }
-        return this.vliegtuigenCache?.dataset as HeliosVliegtuigenDataset[];
+        return (this.vliegtuigenCache?.dataset ?? []) as HeliosVliegtuigenDataset[];
     }
 }
