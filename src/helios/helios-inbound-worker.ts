@@ -48,13 +48,6 @@ export class HeliosInboundWorker implements OnModuleInit {
         }, 10 * 1000);
     }
 
-    // Iedere 10 minuten het access token vernieuwen met het refresh token (het access token is 1 uur geldig),
-    // zodat we ingelogd blijven. Lukt vernieuwen niet, dan logt de LoginService opnieuw in.
-    @Cron('0 */10 * * * *')
-    keepHeliosAlive(): void {
-        this.loginservice.vernieuwSessie();
-    }
-
     // Ophalen van de lijst van vliegtuigen die op dit moment aanwezig zijn op het vliegveld
     @Cron('0 */5 9-21 * * *')
     loadAanwezig(): void {

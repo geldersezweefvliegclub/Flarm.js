@@ -71,13 +71,7 @@ export class ProcessingService implements  OnModuleInit, OnModuleDestroy  {
 
     onModuleInit() {
         this.logger.log('ProcessingService has been initialized.');
-        // inloggen bij Helios bij het opstarten van de service
-        this.loginservice.login().then((succes) => {
-            const str:string = succes ? 'success' : 'failed';
-            this.logger.log((`Helios login ${str}`));
-        }).catch((e) => {
-            this.logger.error(`Helios login mislukt: ${e?.message ?? e}`);
-        });
+        // inloggen bij Helios doet de LoginService zelf bij het opstarten
     }
 
     onModuleDestroy() {
