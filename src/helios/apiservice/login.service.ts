@@ -1,27 +1,25 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { registreerControle, verwijderControle } from '../../mqtt/gezondheid';
-import {Base64} from 'js-base64';
 import {APIService} from   "./api.service";
+import {maakVerklaring} from "./login-verklaring";
 import {ConfigService} from "@nestjs/config";
 
-// antwoord van Helios.js Login/Login en Login/refresh; het refresh token komt als cookie mee (zie APIService)
+// antwoord van Helios.js Login/Systeem
 interface LoginTokenResponse {
     Authentication: { AccessToken: string; ExpiresInMs: number };
 }
 
-const VERNIEUW_CRON = '0 */10 * * * *';   // access token vernieuwen (access token 1 uur geldig, refresh token 30 dagen)
+const VERNIEUW_CRON = '0 */10 * * * *';   // nieuw access token ophalen (een access token is 15 minuten geldig)
 const BEWAAK_CRON = '30 * * * * *';      // iedere minuut, op seconde 30 (niet tegelijk met heartbeat en vernieuwen)
 const GEZONDHEID_HELIOS = 'helios';      // naam van de gezondheidscontrole
 
 // De koppeling kan niet zonder sessie met Helios.js en blijft daarom altijd ingelogd, net als de starttoren (Pegasus):
-//  - bij het opstarten van de applicatie inloggen met inlognaam en wachtwoord (Basic authentication, Login/Login)
-//  - iedere 10 minuten het access token vernieuwen met het refresh token (Login/refresh, zie vernieuwSessie)
+//  - bij het opstarten van de applicatie inloggen met de sleutel van deze koppeling (Login/Systeem, zie login-verklaring.ts)
+//  - iedere 10 minuten opnieuw inloggen, voordat het access token verloopt (zie vernieuwSessie)
 //  - is er toch geen sessie (inloggen mislukt, token verlopen), dan iedere minuut opnieuw proberen (bewaakSessie)
-//  - krijgt een aanroep toch een 401, dan vernieuwt de APIService het token en probeert het opnieuw
-//  - alleen als vernieuwen niet lukt (bv. refresh token verlopen of Helios.js herstart) opnieuw inloggen
+//  - krijgt een aanroep toch een 401, dan logt de APIService via ons opnieuw in en probeert het opnieuw
 // Zonder sessie is de applicatie niet gezond: heartbeat STATUS_GOED onwaar en GET /Health 503 (zie gezondheid.ts).
-// Iedere login maakt in Helios.js een nieuw refresh token record aan, daarom niet onnodig inloggen.
 @Injectable()
 export class LoginService implements OnApplicationBootstrap, OnApplicationShutdown {
     private readonly logger = new Logger(LoginService.name);
@@ -32,7 +30,7 @@ export class LoginService implements OnApplicationBootstrap, OnApplicationShutdo
         this.apiService.setHerlogin(() => this.login());
     }
 
-    // Volledig inloggen met inlognaam en wachtwoord
+    // Inloggen met de sleutel van deze koppeling
     login(): Promise<boolean> {
         if (!this.loginBezig) {
             this.loginBezig = this.inloggenHelios().finally(() => this.loginBezig = null);
@@ -41,20 +39,22 @@ export class LoginService implements OnApplicationBootstrap, OnApplicationShutdo
     }
 
     private async inloggenHelios(): Promise<boolean> {
-        const HeliosConfig = this.configService.get('Helios');
-        const headers = new Headers({
-            'Authorization': 'Basic ' + Base64.encode(`${HeliosConfig.username}:${HeliosConfig.password}`)
-        });
+        const {username, sleutelPath} = this.configService.get('Helios');
 
         try {
-            const response: Response = await this.apiService.get('Login/Login', undefined, headers);
+            if (!username || !sleutelPath) {
+                throw new Error('HELIOS_USERNAME of HELIOS_SLEUTEL_PATH niet gezet');
+            }
+            const response: Response = await this.apiService.post('Login/Systeem',
+                JSON.stringify({Verklaring: maakVerklaring(username, sleutelPath)}),
+                new Headers({'Content-Type': 'application/json'}));
             const login: LoginTokenResponse = await response.json();
             const token = login?.Authentication?.AccessToken;
             if (!token) {
-                throw new Error('Login/Login gaf geen access token, is HELIOS_URL een Helios.js api?');
+                throw new Error('Login/Systeem gaf geen access token, is HELIOS_URL een Helios.js api?');
             }
             this.apiService.setBearerToken(token);
-            this.logger.log('Ingelogd bij Helios');
+            this.logger.verbose('Ingelogd bij Helios');
             return true;
         }
         catch (e) {
@@ -75,13 +75,10 @@ export class LoginService implements OnApplicationBootstrap, OnApplicationShutdo
         verwijderControle(GEZONDHEID_HELIOS);
     }
 
-    // Houd de sessie in leven: het access token vernieuwen met het refresh token (Login/refresh). Lukt dat niet (nog
-    // geen refresh token, refresh token verlopen of ingetrokken, Helios.js herstart), dan opnieuw inloggen.
+    // Houd de sessie in leven: opnieuw inloggen voordat het access token verloopt. Helios.js geeft een koppeling geen
+    // refresh token, iedere login met de sleutel geeft een nieuw access token.
     @Cron(VERNIEUW_CRON, { name: 'helios-sessie' })
     async vernieuwSessie(): Promise<boolean> {
-        if (await this.apiService.vernieuwToken()) {
-            return true;
-        }
         return this.login();   // gooit geen fout, logt zelf
     }
 

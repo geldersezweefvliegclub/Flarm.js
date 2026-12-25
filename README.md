@@ -26,7 +26,7 @@ NestJS `EventEmitter2` event-bus. Zie [Events](#events) hieronder voor het overz
 |---|---|
 | `flarm-ogn/` | Verbinding met de APRS/OGN-server, parsen van Flarm-berichten, Kalman-filtering per vliegtuig, en (optioneel) een simulator die eerder opgenomen sessies afspeelt. Zie `flarm-ogn.service.ts`. |
 | `processing/` | De kern van de applicatie: de statusmachine die per vliegtuig bepaalt of het aan het opstijgen/vliegen/landen is (`processing.ts`), en het wegschrijven van verwerkte data (`parsed-logger.ts`). |
-| `helios/` | Communicatie met de Helios-API: inloggen, de startlijst/vliegtuigenlijst periodiek ophalen en lokaal cachen (`helios-inbound-worker.ts`), en wijzigingen (starttijd, landingstijd, sleephoogte, ...) terugschrijven naar Helios (`helios-outbound-worker.ts`). `apiservice/` bevat de losse HTTP-clients per Helios-endpoint. Flarm.js blijft ingelogd zoals de starttoren: één keer inloggen (Basic auth), daarna iedere 10 minuten het access token vernieuwen met de `Refresh` cookie (`Login/refresh`); bij een 401 eerst vernieuwen en opnieuw proberen, en alleen als dat niet lukt opnieuw inloggen (`api.service.ts`, `login.service.ts`). |
+| `helios/` | Communicatie met de Helios-API: inloggen, de startlijst/vliegtuigenlijst periodiek ophalen en lokaal cachen (`helios-inbound-worker.ts`), en wijzigingen (starttijd, landingstijd, sleephoogte, ...) terugschrijven naar Helios (`helios-outbound-worker.ts`). `apiservice/` bevat de losse HTTP-clients per Helios-endpoint. Flarm.js logt in met een verklaring, ondertekend met zijn privésleutel (`Login/Systeem`), en krijgt een access token van 15 minuten; iedere 10 minuten, en na een 401, logt het opnieuw in (`api.service.ts`, `login.service.ts`). |
 | `mqtt/` | Luistert op een MQTT-broker waarop Helios wijzigingen publiceert (push), als aanvulling op de periodieke polling in `helios/` (`mqtt.service.ts`). Verstuurt ook de heartbeat op `gezc/heartbeat/Flarm API/<INSTANCE>` (retained, met Last Will): na het opstarten, iedere minuut (cron, op seconde 0, alle applicaties tegelijk) en bij iedere ERROR in de log (`heartbeat.service.ts`, `heartbeat.bericht.ts`, `heartbeat.transport.ts`; zie Helios handleiding 7.6). `GET /Health` (zonder inloggen, poort 3000) geeft het laatste heartbeat bericht: HTTP 200 als `STATUS_GOED`, anders 503, ook zonder MQTT (`health.controller.ts`, handleiding 7.8); de Docker image gebruikt het als `HEALTHCHECK`. |
 | `pegasus/` | Websocket-gateway (`websocket.gateway.ts`) en de logica die bepaalt wélke updates de moeite waard zijn om naar verbonden front-end clients te sturen (`pegasus.service.ts`). |
 | `shared/` | De gedeelde event-namen (enums) en de `GliderStatus`-enum, zie [Events](#events). |
@@ -112,7 +112,8 @@ Zie `example.env` als startpunt, kopieer naar `.env`:
 | `MQTT_TOPIC` | Topic waarop Helios.js publiceert. Standaard `gezc/helios`. |
 | `MQTT_USERNAME` / `MQTT_PASSWORD` | (optioneel) Inloggegevens voor de broker. |
 | `HELIOS_URL` | Basis-URL van de Helios-API. |
-| `HELIOS_USERNAME` / `HELIOS_PASSWORD` | Inloggegevens voor de Helios-API. |
+| `HELIOS_USERNAME` | Inlognaam van het systeem account in Helios. |
+| `HELIOS_SLEUTEL_PATH` | Bestand met de privésleutel (PEM) van dat account; maken met `docker exec helios sleutel maak <inlognaam> > helios-sleutel.pem`. |
 | `VLIEGVELD_CODE` | Het vliegveld dat gevolgd wordt; moet overeenkomen met een `CODE` in Helios (zie ref_types). Standaard `EHTL`. |
 | `VLIEGVELD_HOOGTE` | Veldhoogte in meters, voor AGL-hoogteberekeningen. Standaard `80`. |
 | `VLIEGVELD_GEOJSON` | Pad naar het GeoJSON-bestand met de baanpolygonen (zie hieronder). Leeg = geen geofence, alle posities tellen als binnen het veld. |

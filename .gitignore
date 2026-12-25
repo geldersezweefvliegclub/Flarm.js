@@ -97,3 +97,6 @@ dist
 /parsed-logs/
 /recordings/
 .DS_Store
+
+# privésleutel van de koppeling (HELIOS_SLEUTEL_PATH), nooit in git of in het image
+*.pem

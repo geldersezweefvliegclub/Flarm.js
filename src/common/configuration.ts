@@ -14,7 +14,7 @@ interface FlarmConfig { // Define the configuration interface
     Helios: {
         url: string;
         username: string;
-        password: string;
+        sleutelPath: string;    // bestand met de privésleutel (Ed25519, PEM) waarmee flarm.js inlogt
     }
     MQTT: {
         brokerUrl: string;
@@ -49,8 +49,8 @@ export default () => {
         },
         Helios: {
             url: env('HELIOS_URL', 'http://helios:3000'),
-            username: env('HELIOS_USERNAME', 'gebruiker'),
-            password: env('HELIOS_PASSWORD', 'wachtwoord'),
+            username: env('HELIOS_USERNAME'),
+            sleutelPath: env('HELIOS_SLEUTEL_PATH'),
         },
         MQTT: {
             brokerUrl: env('MQTT_BROKER_URL'),
