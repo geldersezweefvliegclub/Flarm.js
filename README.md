@@ -2,7 +2,7 @@
 
 Flarm.js ontvangt live posities van zweefvliegtuigen via het OGN/APRS-netwerk (Flarm),
 leidt daaruit per vliegtuig de vluchtstatus af (opstijgen, vliegen, circuit, landen, geland),
-en houdt de startlijst van [Helios](#helios) (de start administratiesoftware) automatisch
+en houdt de startlijst van Helios (de start administratiesoftware) automatisch
 up-to-date: starttijd, landingstijd, startmethode (lier/sleep/zelfstart) en sleephoogte.
 Daarnaast stuurt de applicatie live updates naar een front-end ("Pegasus") via websockets.
 
@@ -10,15 +10,27 @@ De applicatie is gebouwd op [NestJS](https://nestjs.com/) en is volledig event-d
 verschillende onderdelen praten niet rechtstreeks met elkaar, maar via events op de
 NestJS `EventEmitter2` event-bus. Zie [Events](#events) hieronder voor het overzicht.
 
+De volledige beschrijving staat in de [handleiding van Helios.js, 10.4](https://geldersezweefvliegclub.github.io/Helios.js/500-flarm.html).
+
 ## Inhoudsopgave
 
+- [Wat doet Flarm.js](#wat-doet-flarmjs)
 - [Architectuur](#architectuur)
-- [Compileren en draaien](#compileren-en-draaien)
+- [Beginnen: de ontwikkelomgeving](#beginnen-de-ontwikkelomgeving)
+- [Inloggen met een sleutel](#inloggen-met-een-sleutel)
+- [Docker](#docker)
 - [Configuratie](#configuratie)
 - [Events](#events)
 - [Dataflow (samenvatting)](#dataflow-samenvatting)
 - [Logging en data-opname](#logging-en-data-opname)
-- [Testen](#testen)
+
+## Wat doet Flarm.js
+
+- **Starts en landingen** automatisch invullen in de startlijst, met de startmethode en de sleephoogte.
+- **Vliegtuigen aanmelden** zodra ze op het vliegveld gezien worden.
+- **Live posities en status** doorgeven aan Pegasus, via een websocket.
+
+De gebruiker kan alles in Pegasus nog zelf aanpassen. Valt Flarm.js uit, dan vult de starttoren de tijden met de hand in.
 
 ## Architectuur
 
@@ -35,51 +47,152 @@ NestJS `EventEmitter2` event-bus. Zie [Events](#events) hieronder voor het overz
 
 Iedere module heeft een eigen `*.module.ts`; ze worden allemaal samengevoegd in `app.module.ts`.
 
-## Compileren en draaien
+## Beginnen: de ontwikkelomgeving
 
-Vereisten: Node.js 20 of hoger (zie `Dockerfile`, gebaseerd op `node:lts-alpine`) en npm.
+**Nodig:** Git, Node.js 24 en een werkende Helios.js op je eigen computer, met de database en de MQTT broker in Docker. Hoe je
+die opzet staat in de handleiding: [ontwikkelomgeving (3)](https://geldersezweefvliegclub.github.io/Helios.js/030-ontwikkelen.html) en [Helios.js starten (5)](https://geldersezweefvliegclub.github.io/Helios.js/050-starten.html).
+
+1. **Haal de code op en installeer:**
+
+   ```bash
+   git clone https://github.com/geldersezweefvliegclub/Flarm.js.git
+   cd Flarm.js
+   npm install
+   ```
+2. **Maak een account voor de koppeling** in je eigen Helios: een lid met de inlognaam `flarm` en het lidtype
+   *Systeem account*. Een wachtwoord is niet nodig.
+3. **Maak een sleutel.** Lokaal draait Helios.js niet in Docker, dus voer dit uit in de map van **Helios.js**:
+
+   ```bash
+   (umask 077; npm run -s sleutel -- maak flarm "mijn computer" > ../Flarm.js/helios-sleutel.pem)
+   ```
+
+   De `-s` is nodig, anders komt er ook tekst van npm in het bestand. Gebruik op Windows Git Bash, want PowerShell kan het
+   bestand in een andere tekencodering opslaan.
+4. **Maak de instellingen.** Kopieer `example.env` naar `.env` en pas minimaal dit aan:
+
+   ```ini
+   HELIOS_URL=http://localhost:3000/
+   HELIOS_USERNAME=flarm
+   HELIOS_SLEUTEL_PATH=./helios-sleutel.pem
+   MQTT_BROKER_URL=mqtt://localhost:1883
+   OGN_APRS_USER=MIJNNAAM-DEV
+   VLIEGVELD_GEOJSON=./EHTL.geojson
+   ```
+
+   `OGN_APRS_USER` is je eigen naam bij het OGN netwerk; gebruik niet die van productie.
+5. **Start de applicatie.** Flarm.js luistert altijd op poort 3000, net als Helios.js. Draait Helios.js op dezelfde computer, start
+   Flarm.js dan in Docker met een andere poort naar buiten:
+
+   ```bash
+   docker build -t flarm .
+   docker run --rm --name flarm --env-file .env -p 3014:3000 \
+     -e HELIOS_URL=http://host.docker.internal:3000 \
+     -e MQTT_BROKER_URL=mqtt://host.docker.internal:1883 \
+     -v "$(pwd)/helios-sleutel.pem:/app/helios-sleutel.pem:ro" \
+     -v "$(pwd)/EHTL.geojson:/app/EHTL.geojson:ro" flarm
+   ```
+
+   Draait Helios.js ergens anders, zet dat adres dan in `HELIOS_URL` en gebruik `npm run start:dev`. Dat herstart vanzelf na een
+   wijziging in de code.
+6. **Controleer.** `GET /Health` geeft HTTP 200, in Docker op [http://localhost:3014/Health](http://localhost:3014/Health), met
+   `npm run start:dev` op poort 3000. Buiten vliegdagen komt er weinig binnen: speel dan een opname af met `OGN_SIMULATOR`, zie
+   [Logging en data-opname](#logging-en-data-opname).
+
+> **Let op.** Flarm.js schrijft starttijden, landingstijden en aanmeldingen in de Helios waar `HELIOS_URL` naar wijst, ook met
+> `NODE_ENV=Local`. Laat die daarom nooit vanaf je eigen computer naar productie wijzen.
+
+Testen en bouwen:
 
 ```bash
-# dependencies installeren
-npm install
-
-# compileren (TypeScript -> dist/)
+npm test
 npm run build
-
-# lokaal draaien, zonder watch
-npm run start
-
-# lokaal draaien met automatisch herladen bij codewijzigingen
-npm run start:dev
-
-# lokaal draaien met debugger + watch
-npm run start:debug
-
-# productie: eerst builden, dan de gecompileerde JS starten
-npm run build
-npm run start:prod
+npm run lint          # eslint --fix
+npm run format        # prettier
+npm run start:debug   # met debugger
 ```
 
-Code opmaken/linten:
+## Inloggen met een sleutel
+
+Flarm.js logt bij Helios.js in met een **privésleutel**, niet met een wachtwoord (`private_key_jwt`, zie de
+[handleiding, 10.0](https://geldersezweefvliegclub.github.io/Helios.js/345-koppelingen-sleutel.html)).
+
+- **Hoe het werkt.** De koppeling ondertekent met zijn privésleutel een verklaring die een minuut geldig is. Helios.js
+  controleert die met de publieke sleutel en geeft een access token van 15 minuten. Iedere 10 minuten, en na een 401, logt de
+  koppeling opnieuw in.
+- **Waarom.** De sleutel zelf gaat nooit over het netwerk en Helios.js bewaart alleen de publieke helft. Een gelekte sleutel
+  trek je in zonder dat de andere koppelingen er last van hebben.
+- **Eén sleutel per koppeling.** De sleutel hoort bij het account in `HELIOS_USERNAME`, met het lidtype *Systeem account*.
+  Gebruik per omgeving (ontwikkeling, test, productie) een andere sleutel.
+
+**Maken**, op de server van Helios.js. De container heet hier `helios`, in het compose voorbeeld van de handleiding `dev-helios`:
 
 ```bash
-npm run format   # prettier
-npm run lint     # eslint --fix
+(umask 077; docker exec helios sleutel maak flarm "omschrijving" > helios-sleutel.pem)
 ```
 
-### Docker
+Helios.js toont de privésleutel één keer en bewaart hem niet. Door `>` komt hij in een bestand op de server, niet in de
+container. Zet de plek van dat bestand in `HELIOS_SLEUTEL_PATH`.
 
-De meegeleverde `Dockerfile` bouwt in twee stappen (builder + slanke runtime-image):
+**Bekijken, vervangen en intrekken:**
 
 ```bash
-docker build -t flarm-js .
-docker run --env-file .env -v $(pwd)/EHTL.geojson:/app/EHTL.geojson flarm-js
+docker exec helios sleutel lijst                       # eerst de ingetrokken, daarna de actieve sleutels
+docker exec helios sleutel intrekken <kenmerk>         # werkt direct
+docker exec helios sleutel opruimen                    # alle ingetrokken sleutels definitief verwijderen
 ```
 
-Zorg dat `.env` (zie [Configuratie](#configuratie)) bij het draaien beschikbaar is en dat het
-GeoJSON-bestand met de baangeometrie via een volume-mapping in de container staat, op het pad
-dat in `VLIEGVELD_GEOJSON` staat (hier `/app/EHTL.geojson`, dus `VLIEGVELD_GEOJSON=./EHTL.geojson`).
-Geen van beide wordt in het image gebakken.
+Een account mag twee actieve sleutels hebben, zodat je kunt vervangen zonder onderbreking: maak een nieuwe, zet die op de plek
+van de oude en trek daarna de oude in.
+
+> Zet de privésleutel nooit in git, in een image, in een e-mail of in een chat. `*.pem` staat in `.gitignore` en `.dockerignore`.
+
+## Docker
+
+De image `gezc/flarm.js:latest` staat op Docker Hub en wordt bij iedere push gebouwd. Voorbeeld van een `docker-compose.yml`:
+
+```yaml
+services:
+  flarm:
+    image: gezc/flarm.js:latest
+    container_name: flarm
+    restart: unless-stopped
+    env_file: .env                 # de overige instellingen, zie example.env
+    environment:
+      HELIOS_URL: "http://helios:3000/"
+      HELIOS_USERNAME: "flarm"
+      HELIOS_SLEUTEL_PATH: "/data/helios-sleutel.pem"
+      VLIEGVELD_GEOJSON: "/data/EHTL.geojson"
+      MQTT_BROKER_URL: "mqtt://mosquitto:1883"
+      INSTANCE: "Productie"
+    volumes:
+      - ./helios-sleutel.pem:/data/helios-sleutel.pem:ro
+      - ./EHTL.geojson:/data/EHTL.geojson:ro
+    networks: [backend, proxy]
+
+networks:
+  backend:                         # hierin draaien Helios.js en de MQTT broker
+    external: true
+  proxy:                           # hierin draait Nginx Proxy Manager
+    external: true
+```
+
+- **Eerst de bestanden, dan starten.** Maak `helios-sleutel.pem`, `EHTL.geojson` en `.env` voordat je
+  de container start. Bestaat een bestand niet, dan maakt Docker op die plek een lege map en werkt de koppeling niet. Hoe je dat
+  herstelt staat in de [handleiding, 10.0.8](https://geldersezweefvliegclub.github.io/Helios.js/345-koppelingen-sleutel.html#overstappen).
+- **Namen.** `helios`, `mosquitto` en de netwerken zijn voorbeelden: gebruik de namen van je eigen installatie.
+- **Controle.** `docker ps` toont `healthy` zodra de koppeling is ingelogd.
+
+```bash
+docker compose up -d
+docker logs -f flarm
+```
+
+Pegasus maakt een websocket verbinding met Flarm.js. Laat Nginx Proxy Manager het domein doorsturen naar `http://flarm:3000` en zet
+*Websockets Support* aan. Het adres staat in Pegasus als `flarm_url`.
+
+Een compleet voorbeeld met de database, Helios.js en alle koppelingen staat in de
+[handleiding, 2.5](https://geldersezweefvliegclub.github.io/Helios.js/020-beginnen.html#compose). Zelf een image bouwen: `docker build -t flarm .`
 
 ## Configuratie
 
@@ -95,8 +208,8 @@ Zie `example.env` als startpunt, kopieer naar `.env`:
 |---|---|
 | `NODE_ENV` | Omgevingsnaam, wordt alleen gebruikt in de logging-metadata. |
 | `INSTANCE` | Naam van deze instantie/deployment, voor de logging-metadata en de naam in de heartbeat (`Flarm API/<INSTANCE>`). |
-| `OGN_LOG_DIR` | Map waarin de ruwe, binnenkomende OGN/APRS-regels worden weggeschreven (zie `ogn-recorder.ts`). Leeg = niet opnemen. |
-| `PARSED_LOG_DIR` | Map waarin de verwerkte, per-bericht statusdata wordt weggeschreven (zie `parsed-logger.ts`). Leeg = niet opnemen. |
+| `OGN_LOG_DIR` | Map waarin de ruwe, binnenkomende OGN/APRS-regels worden weggeschreven (zie `ogn-recorder.ts`). Leeg = niet opnemen; niet gezet = in `/recordings` (Docker). |
+| `PARSED_LOG_DIR` | Map waarin de verwerkte, per-bericht statusdata wordt weggeschreven (zie `parsed-logger.ts`). Leeg = niet opnemen; niet gezet = in `/recordings` (Docker). |
 | `LOGGER_LEVEL` | Winston log-niveau (`debug`, `verbose`, `info`, ...). |
 | `LOGGER_SERVER_URL` | (optioneel) URL van een [Seq](https://datalust.co/seq) log-server; als gezet, worden logs ook daarheen gestuurd. |
 | `LOGGER_API_KEY` | (optioneel) API-key voor bovenstaande Seq-server. |

@@ -2,7 +2,13 @@
 node_modules
 dist
 cache
+.git
 .env
+
+# opnames (OGN_LOG_DIR, PARSED_LOG_DIR), kunnen vele GB groot zijn
+recordings
+ogn-logs
+parsed-logs
 
 # privésleutel van de koppeling (HELIOS_SLEUTEL_PATH), nooit in git of in het image
 **/*.pem
