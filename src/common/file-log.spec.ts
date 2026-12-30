@@ -16,6 +16,27 @@ test('zonder LOGGER_FILE_DIR geen logbestand', () => {
   expect(maakFileTransports('app.log')).toEqual([]);
 });
 
+test('LOGGER_FILE_LEVEL verbose of debug zonder LOGGER_FILE_DIR geeft een waarschuwing', () => {
+  const origineel = console.warn;
+  const meldingen: string[] = [];
+  console.warn = (m: string) => { meldingen.push(m); };
+  try {
+    for (const dir of [undefined, '']) {
+      for (const [niveau, aantal] of [['verbose', 1], ['debug', 1], ['info', 0], ['', 0], [undefined, 0]] as const) {
+        delete process.env.LOGGER_FILE_DIR;
+        delete process.env.LOGGER_FILE_LEVEL;
+        if (dir !== undefined) process.env.LOGGER_FILE_DIR = dir;
+        if (niveau !== undefined) process.env.LOGGER_FILE_LEVEL = niveau;
+        meldingen.length = 0;
+        expect(maakFileTransports('app.log')).toEqual([]);
+        expect(meldingen).toHaveLength(aantal);
+      }
+    }
+  } finally {
+    console.warn = origineel;
+  }
+});
+
 test('schrijft "<tijd>;<message>" met het niveau uit LOGGER_FILE_LEVEL, in een nieuwe directory', async () => {
   const dir = path.join(map, 'nieuw', 'log');
   Object.assign(process.env, { LOGGER_FILE_DIR: dir, LOGGER_FILE_LEVEL: 'verbose', LOGGER_LEVEL: 'info' });
