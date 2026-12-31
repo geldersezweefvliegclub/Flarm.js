@@ -6,7 +6,7 @@ import {GliderStatus} from "../shared/GliderStatus";
 import {DateTime} from "luxon";
 import {ConfigService} from "@nestjs/config";
 import {HeliosInboundWorker} from "../helios/helios-inbound-worker";
-import {HeliosStartDataset} from "../types/Helios";
+import {HeliosStart, HeliosStartDataset} from "../types/Helios";
 import {HeliosEvents} from "../shared/HeliosEvents";
 
 export class lastClientUpdate {
@@ -131,14 +131,8 @@ export class PegasusService implements  OnModuleInit{
 
     // Start informatie versturen naar de websocket (dus naar frontend). Dit wordt gedaan als er een landing is geregistreerd
     @OnEvent(HeliosEvents.OnLandedRecorded)
-    handleLandingRecordedEvent(startID: number) {
-        setTimeout(() => {
-            const start:HeliosStartDataset = this.heliosInboundService.getStartByID(startID)
-            if (start !== undefined)
-                this.publishStart(start);
-            else
-                this.publishStart( {ID: startID, LANDINGSTIJD: DateTime.now().toFormat('HH:mm')});
-        }, 1000);
+    handleLandingRecordedEvent(startID: number, start: HeliosStart) {
+        this.publishStart({...start, ID: startID} as HeliosStartDataset);
     }
 
 

@@ -308,7 +308,7 @@ Uitgezonden door `HeliosInboundWorker`/`HeliosOutboundWorker`, ontvangen door
 |---|---|---|
 | `StartsGeladen` | — | De lokale cache van starts (`startsStore`) is (opnieuw) geladen of bijgewerkt (via de periodieke poll of via een MQTT-update). Triggert o.a. `ProcessingService.mapStartOnFlarm()`, dat de juiste start weer aan elk gevolgd vliegtuig koppelt. |
 | `OnStartRecorded` | `startID: number` | De starttijd is succesvol in Helios opgeslagen → `PegasusService` stuurt de bijgewerkte start naar de front-end. |
-| `OnLandedRecorded` | `startID: number` | De landingstijd is succesvol in Helios opgeslagen → idem. |
+| `OnLandedRecorded` | `startID: number, start: HeliosStart` | De landingstijd is succesvol in Helios opgeslagen → `PegasusService` stuurt deze start naar de front-end en `HeliosInboundWorker` haalt hem uit `startsStore`. |
 
 ### `WebSocketEvents` (`shared/WebSocketEvents.ts`)
 

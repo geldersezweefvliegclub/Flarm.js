@@ -14,6 +14,12 @@ import {AanwezigVliegtuigService} from "./apiservice/aanwezig-vliegtuig.service"
 import {MQTT_STARTLIJST, HeliosMqttEvent} from "../mqtt/mqtt.events";
 import {Cron} from "@nestjs/schedule";
 
+// Via MQTT stuurt Helios.js het database record: DATUM als "2026-12-31T00:00:00.000Z" en een tijd als
+// "1970-01-01T21:34:00.000Z" (lokale tijd, de Z heeft geen betekenis). Omzetten naar het formaat van de API:
+// "2026-12-31" en "21:34"
+const naarDatum = (datum?: string | null): string | null | undefined => datum ? datum.substring(0, 10) : datum;
+const naarTijd  = (tijd?: string | null): string | null | undefined => tijd?.includes('T') ? tijd.substring(11, 16) : tijd;
+
 @Injectable()
 export class HeliosInboundWorker implements OnModuleInit {
     private readonly logger = new Logger(HeliosInboundWorker.name);
@@ -57,10 +63,17 @@ export class HeliosInboundWorker implements OnModuleInit {
     // Er is een start aangepast / ingevoerd, via MQTT krijgen we dit in real-time door. Update de interne cache
     @OnEvent(MQTT_STARTLIJST)
     onStartlijstUpdated(_event: HeliosMqttEvent): void {
-        const updatedStart = _event.resultaat as unknown as HeliosStartDataset;
+        const record = _event.resultaat as unknown as HeliosStartDataset;
 
-        if (updatedStart === undefined || updatedStart === null)    // bevat geen data
+        if (record === undefined || record === null)    // bevat geen data
             return;
+
+        const updatedStart: HeliosStartDataset = {
+            ...record,
+            DATUM: naarDatum(record.DATUM),
+            STARTTIJD: naarTijd(record.STARTTIJD),
+            LANDINGSTIJD: naarTijd(record.LANDINGSTIJD),
+        };
 
         if (this.vliegveld === undefined)  // Flarm werkt per vliegveld, configuratie is nog niet geladen
             return;
@@ -73,7 +86,11 @@ export class HeliosInboundWorker implements OnModuleInit {
 
         const idx = this.startsStore.findIndex((s) => s.ID === _event.recordId);
 
-        if (idx >= 0) {
+        if (updatedStart.LANDINGSTIJD) {
+            // geland: hoort niet in de startsStore (zie loadStarts), anders koppelt de volgende vlucht aan deze start
+            if (idx < 0) return;
+            this.startsStore.splice(idx, 1);
+        } else if (idx >= 0) {
             this.startsStore[idx] = updatedStart;       // start bestaat al, update
         } else {
             this.startsStore.push(updatedStart);        // start bestaat nog niet, toevoegen
@@ -204,6 +221,17 @@ export class HeliosInboundWorker implements OnModuleInit {
         const start = this.getStartByID(startID);
         if (start && !start.STARTTIJD) {
             start.STARTTIJD = starttijd;
+            this.eventEmitter.emit(HeliosEvents.StartsGeladen);
+        }
+    }
+
+    // De landingstijd is door Flarm in Helios opgeslagen (helios-outbound-worker.ts). Direct uit de lokale cache halen,
+    // daar staan alleen starts in die nog niet geland zijn, en niet wachten op MQTT of de volgende polling-ronde.
+    @OnEvent(HeliosEvents.OnLandedRecorded)
+    onLandedRecorded(startID: number): void {
+        const idx = this.startsStore.findIndex((s) => s.ID === startID);
+        if (idx >= 0) {
+            this.startsStore.splice(idx, 1);
             this.eventEmitter.emit(HeliosEvents.StartsGeladen);
         }
     }

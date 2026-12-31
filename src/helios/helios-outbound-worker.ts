@@ -102,10 +102,16 @@ export class HeliosOutboundWorker implements OnModuleInit {
                     // starttijd is bekend -> landingstijd invullen en opslaan
                     s.LANDINGSTIJD = DateTime.now().toFormat('HH:mm');
 
-                    this.startsService.updateStart(s).then(() =>
+                    this.startsService.updateStart(s).then((opgeslagen) =>
                     {
-                        // andere services (bv. websocket/UI) laten weten dat de landingstijd nu bekend is
-                        this.eventEmitter.emit(HeliosEvents.OnLandedRecorded, startID);
+                        // updateStart() vangt fouten zelf af en geeft dan undefined terug
+                        if (!opgeslagen) {
+                            this.logger.error(`Error updating landingstijd: ${startID}`);
+                            return;
+                        }
+                        // andere services (lokale cache, websocket/UI) laten weten dat de landingstijd nu bekend is. De
+                        // start gaat mee, want een gelande start staat niet meer in de lokale cache
+                        this.eventEmitter.emit(HeliosEvents.OnLandedRecorded, startID, {...start, LANDINGSTIJD: s.LANDINGSTIJD});
                     }).catch(() =>
                     {
                         this.logger.error(`Error updating landingstijd: ${startID}`);
