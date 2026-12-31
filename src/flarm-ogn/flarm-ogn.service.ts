@@ -37,6 +37,8 @@ export class FlarmOgnService implements  OnModuleInit, OnModuleDestroy
 
     private client: net.Socket;                    // TCP-verbinding met de APRS-server
     private keepAliveIntervalId: NodeJS.Timeout;
+    private reconnectTimeoutId: NodeJS.Timeout;
+    private gestopt = false;                       // applicatie sluit af, niet meer verbinden
     private unparsedData: string = '';              // restje van een bericht dat nog niet compleet was binnengekomen
 
     private flarmOntvangen: DateTime[] = [];                          // tijdstip laatste bericht per flarmId, voor removeLost()
@@ -99,6 +101,7 @@ export class FlarmOgnService implements  OnModuleInit, OnModuleDestroy
             return;
         }
 
+        this.unparsedData = '';                         // half bericht van de vorige verbinding komt niet meer compleet
         this.client = new net.Socket();
 
         this.client.connect(config.aprsPort, config.aprsServer, () =>
@@ -127,14 +130,13 @@ export class FlarmOgnService implements  OnModuleInit, OnModuleDestroy
 
         this.client.on('error', (error) =>
         {
-            // bij een verbindingsfout proberen we het na 5 seconden opnieuw
+            // alleen loggen: na een error volgt altijd een close, en die verbindt opnieuw
             this.logger.error('Connection error:', error);
-            this.reconnectToAprsServer();
         });
 
         this.client.on('close', () =>
         {
-            // ook als de server de verbinding zelf sluit (zonder expliciete error), opnieuw verbinden
+            // na een fout, of als de server de verbinding zelf sluit, na 5 seconden opnieuw verbinden
             this.logger.warn('Connection closed');
             this.reconnectToAprsServer();
         });
@@ -143,12 +145,18 @@ export class FlarmOgnService implements  OnModuleInit, OnModuleDestroy
 
     // herverbinden na een fout of onverwachte sluiting van de verbinding
     private reconnectToAprsServer() {
+        if (this.gestopt) {
+            return;
+        }
         this.logger.log('Reconnecting to APRS server in 5 seconds...');
-        setTimeout(() => this.connectToAprsServer(), 5000); // Wait 5 seconds before reconnecting
+        this.reconnectTimeoutId = setTimeout(() => this.connectToAprsServer(), 5000); // Wait 5 seconds before reconnecting
     }
 
     // netjes de verbinding sluiten en de keep-alive timer stoppen (bv. bij het afsluiten van de applicatie)
     private closeConnection() {
+        this.gestopt = true;
+        clearTimeout(this.reconnectTimeoutId);
+
         if (this.client) {
             this.client.end();
             this.logger.log('Connection closed gracefully');
@@ -166,7 +174,7 @@ export class FlarmOgnService implements  OnModuleInit, OnModuleDestroy
     // doorgestuurd naar de rest van de applicatie.
     private handleIncomingData(data: string) {
         const dataArray = (this.unparsedData + data).split('\r\n');
-        this.unparsedData += dataArray.pop();           // Save the last line, as it may be incomplete
+        this.unparsedData = dataArray.pop();            // Save the last line, as it may be incomplete
 
         dataArray.forEach((line) => {
             if (line !== '')                            // Ignore empty lines
