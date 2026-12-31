@@ -87,6 +87,11 @@ export class APIService {
     // Login/ endpoints zelf: daar hoort geen token bij.
     private async verstuur(url: string, method: string, headers?: Headers, body?: string|FormData): Promise<Response> {
         const apiHeaders: Headers = headers ?? new Headers();
+        // een string is altijd JSON; zonder deze header stuurt fetch text/plain en leest Helios.js de body niet.
+        // Bij FormData zet fetch de header zelf (met boundary)
+        if (typeof body === 'string' && !apiHeaders.has('Content-Type')) {
+            apiHeaders.set('Content-Type', 'application/json');
+        }
         // verlopen token (of herstel al bezig): eerst de sessie herstellen (opnieuw inloggen), scheelt een 401
         if (!apiHeaders.has('Authorization') && !url.toLowerCase().startsWith('login/') && (this.tokenVerlopen() || this.herstel)) {
             await this.herstelSessie();
