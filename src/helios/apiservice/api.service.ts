@@ -134,7 +134,7 @@ export class APIService {
     // Dit is een string voor JSON, of FormData voor foto's
     async post(url: string, body: string|FormData, headers?: Headers): Promise<Response> {
         const response = await this.verstuur(url, 'POST', headers, body);
-        if (response.status != 200) {  // 200 is normaal voor post
+        if (!response.ok) {  // 200 is normaal voor post, 201 als Helios.js een record heeft aangemaakt (Aanmelden)
             this.handleError(response, this.URL + url, body);
         }
         return response;

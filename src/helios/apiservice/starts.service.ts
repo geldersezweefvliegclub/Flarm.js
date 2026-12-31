@@ -7,6 +7,14 @@ import {StorageService} from "../../common/storage.service";
 import {LoginService} from "./login.service";
 
 
+// Helios.js accepteert voor STARTTIJD en LANDINGSTIJD alleen een ISO 8601 datum string en slaat alleen de tijd op, terwijl
+// de API "HH:mm" levert. De kolom bevat de lokale tijd, maar Prisma leest/schrijft die als UTC: daarom "Z", anders
+// verschuift de tijd met de tijdzone. Zelfde omzetting als naarApiTijd in Pegasus. Flarm.js wijzigt alleen starts van vandaag
+export function naarApiTijd(tijd: string): string {
+    if (tijd.includes('T')) return tijd;            // is al ISO 8601
+    return `${DateTime.now().toISODate()}T${tijd.length === 5 ? `${tijd}:00` : tijd}Z`;
+}
+
 @Injectable()
 export class StartsService {
     private readonly logger = new Logger(StartsService.name);
@@ -69,7 +77,12 @@ export class StartsService {
             if (!start.GUID && start.ID) {
                 start = {...start, GUID: await this.guidVanStart(start.ID)};
             }
-            const response: Response = await this.apiService.put('Startlijst/SaveObject', JSON.stringify(start, replacer));
+            // alleen meesturen wat gewijzigd is, een ontbrekende tijd mag de tijd in Helios niet leegmaken
+            const data = {...start};
+            if (data.STARTTIJD) data.STARTTIJD = naarApiTijd(data.STARTTIJD);
+            if (data.LANDINGSTIJD) data.LANDINGSTIJD = naarApiTijd(data.LANDINGSTIJD);
+
+            const response: Response = await this.apiService.put('Startlijst/SaveObject', JSON.stringify(data, replacer));
             return response.json();
         }
         catch (e) {

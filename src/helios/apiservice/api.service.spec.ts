@@ -2,14 +2,16 @@ import {ConfigService} from '@nestjs/config';
 import {APIService} from './api.service';
 
 // Helios.js leest de body alleen als de Content-Type klopt, zonder header stuurt fetch een string als text/plain
-describe('APIService Content-Type', () => {
+describe('APIService', () => {
     let verstuurd: Request;
+    let status: number;
     let api: APIService;
 
     beforeEach(() => {
+        status = 200;
         jest.spyOn(global, 'fetch').mockImplementation(async (url: string, init: RequestInit) => {
             verstuurd = new Request(url, init);
-            return new Response('{}', {status: 200});
+            return new Response('{}', {status});
         });
         api = new APIService(new ConfigService({Helios: {url: 'http://helios:3000'}}));
         api.setBearerToken('token');
@@ -40,5 +42,15 @@ describe('APIService Content-Type', () => {
     it('stuurt geen Content-Type zonder body', async () => {
         await api.get('Startlijst/GetObjects');
         expect(verstuurd.headers.has('Content-Type')).toBe(false);
+    });
+
+    it('ziet 201 (record aangemaakt) bij een post als gelukt', async () => {
+        status = 201;
+        await expect(api.post('AanwezigVliegtuigen/Aanmelden', '{}')).resolves.toMatchObject({status: 201});
+    });
+
+    it('geeft een fout bij een geweigerde post', async () => {
+        status = 400;
+        await expect(api.post('AanwezigVliegtuigen/Aanmelden', '{}')).rejects.toMatchObject({responseCode: 400});
     });
 });
