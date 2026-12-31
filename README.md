@@ -40,7 +40,7 @@ De gebruiker kan alles in Pegasus nog zelf aanpassen. Valt Flarm.js uit, dan vul
 | `processing/` | De kern van de applicatie: de statusmachine die per vliegtuig bepaalt of het aan het opstijgen/vliegen/landen is (`processing.ts`), en het wegschrijven van verwerkte data (`parsed-logger.ts`). |
 | `helios/` | Communicatie met de Helios-API: inloggen, de startlijst/vliegtuigenlijst periodiek ophalen en lokaal cachen (`helios-inbound-worker.ts`), en wijzigingen (starttijd, landingstijd, sleephoogte, ...) terugschrijven naar Helios (`helios-outbound-worker.ts`). `apiservice/` bevat de losse HTTP-clients per Helios-endpoint. Flarm.js logt in met een verklaring, ondertekend met zijn privésleutel (`Login/Systeem`), en krijgt een access token van 15 minuten; iedere 10 minuten, en na een 401, logt het opnieuw in (`api.service.ts`, `login.service.ts`). |
 | `mqtt/` | Luistert op een MQTT-broker waarop Helios wijzigingen publiceert (push), als aanvulling op de periodieke polling in `helios/` (`mqtt.service.ts`). Verstuurt ook de heartbeat op `gezc/heartbeat/Flarm API/<INSTANCE>` (retained, met Last Will): na het opstarten, iedere minuut (cron, op seconde 0, alle applicaties tegelijk) en bij iedere ERROR in de log (`heartbeat.service.ts`, `heartbeat.bericht.ts`, `heartbeat.transport.ts`; zie Helios handleiding 7.6). `GET /Health` (zonder inloggen, poort 3000) geeft het laatste heartbeat bericht: HTTP 200 als `STATUS_GOED`, anders 503, ook zonder MQTT (`health.controller.ts`, handleiding 7.8); de Docker image gebruikt het als `HEALTHCHECK`. |
-| `pegasus/` | Websocket-gateway (`websocket.gateway.ts`) en de logica die bepaalt wélke updates de moeite waard zijn om naar verbonden front-end clients te sturen (`pegasus.service.ts`). |
+| `pegasus/` | Websocket-gateway (`websocket.gateway.ts`) en de logica die bepaalt wélke updates de moeite waard zijn om naar verbonden front-end clients te sturen (`pegasus.service.ts`). Alleen een ingelogde starttoren mag verbinden (`websocket-toegang.service.ts`), zie [Docker](#docker). |
 | `shared/` | De gedeelde event-namen (enums) en de `GliderStatus`-enum, zie [Events](#events). |
 | `types/` | Gegenereerde/handmatige TypeScript-types voor de Helios-API-datasets (starts, vliegtuigen, daginfo, ...). |
 | `common/` | Configuratie laden (`configuration.ts`), simpele bestands-cache (`storage.service.ts`), overige utilities. |
@@ -190,6 +190,20 @@ docker logs -f flarm
 
 Pegasus maakt een websocket verbinding met Flarm.js. Laat Nginx Proxy Manager het domein doorsturen naar `http://flarm:3000` en zet
 *Websockets Support* aan. Het adres staat in Pegasus als `flarm_url`.
+
+De websocket is alleen voor een ingelogde **starttoren**. Pegasus stuurt bij het verbinden zijn Helios access token mee
+(`auth.token` van socket.io) en Flarm.js laat Helios.js dat controleren met `Login/GetUserInfo`. Is het token verlopen, dan verbreekt
+Flarm.js de verbinding en verbindt Pegasus opnieuw met een nieuw token. Pegasus en `HELIOS_URL` moeten dus dezelfde Helios.js
+gebruiken. Bij een weigering staat de reden in `err.data.code` van `connect_error`:
+
+| Code | Betekenis | Pegasus |
+|---|---|---|
+| `TOKEN_ONGELDIG` | Geen token, verlopen of geweigerd door Helios.js. | Vernieuwt het token en probeert het opnieuw. |
+| `HELIOS_ONBEREIKBAAR` | Het token kon niet gecontroleerd worden. | Probeert het later opnieuw. |
+| `GEEN_RECHTEN` | De gebruiker is geen starttoren. | Stopt. |
+
+> **Bijwerken.** Zet eerst de nieuwe Pegasus neer en daarna pas deze versie van Flarm.js: een oude Pegasus stuurt geen token mee
+> en wordt geweigerd.
 
 Een compleet voorbeeld met de database, Helios.js en alle koppelingen staat in de
 [handleiding, 2.5](https://geldersezweefvliegclub.github.io/Helios.js/020-beginnen.html#compose). Zelf een image bouwen: `docker build -t flarm .`
